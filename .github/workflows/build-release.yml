@@ -30,9 +30,19 @@ jobs:
       - name: Install Android SDK packages
         run: |
           set -euo pipefail
-          SDKMANAGER="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDKMANAGER" --licenses >/dev/null || true
-          "$SDKMANAGER" "platforms;android-30" "build-tools;30.0.3" >/dev/null
+          export ANDROID_HOME=/usr/local/lib/android/sdk
+          export ANDROID_SDK_ROOT=/usr/local/lib/android/sdk
+          SDKMANAGER="$(find "$ANDROID_HOME" -path '*/cmdline-tools/*/bin/sdkmanager' | head -n 1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found under $ANDROID_HOME"
+            ls -la "$ANDROID_HOME" || true
+            exit 1
+          fi
+          echo "Using sdkmanager: $SDKMANAGER"
+          set +e
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1
+          set -e
+          "$SDKMANAGER" "platforms;android-30" "build-tools;30.0.3"
 
       - name: Build unsigned release APK
         run: gradle :app:assembleRelease --no-daemon --stacktrace
@@ -40,7 +50,9 @@ jobs:
       - name: Zipalign and sign with 7862 platform key
         run: |
           set -euo pipefail
-          BUILD_TOOLS="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/30.0.3"
+          export ANDROID_HOME=/usr/local/lib/android/sdk
+          export ANDROID_SDK_ROOT=/usr/local/lib/android/sdk
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/30.0.3"
           UNSIGNED="$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' ! -name '*signed*' | head -n 1)"
           if [ -z "$UNSIGNED" ]; then
             echo "unsigned release APK not found"
