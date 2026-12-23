@@ -53,7 +53,7 @@ jobs:
           export ANDROID_HOME=/usr/local/lib/android/sdk
           export ANDROID_SDK_ROOT=/usr/local/lib/android/sdk
           BUILD_TOOLS="$ANDROID_HOME/build-tools/30.0.3"
-          UNSIGNED="$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' ! -name '*signed*' | head -n 1)"
+          UNSIGNED="app/build/outputs/apk/release/app-release-unsigned.apk"
           if [ -z "$UNSIGNED" ]; then
             echo "unsigned release APK not found"
             find app/build/outputs -maxdepth 4 -type f || true
