@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_cockpit">#06090D</color>
+    <color name="panel">#0E171E</color>
+    <color name="panel_stroke">#1C2B35</color>
+    <color name="text_primary">#EAF4F7</color>
+    <color name="text_secondary">#B7C8D1</color>
+    <color name="text_muted">#8096A3</color>
+    <color name="accent_cyan">#4CE0E6</color>
+    <color name="accent_amber">#FFB84D</color>
+    <color name="accent_red">#FF5D5D</color>
+    <color name="accent_green">#5BE49B</color>
+</resources>
