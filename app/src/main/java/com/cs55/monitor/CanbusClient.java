@@ -7,24 +7,78 @@ import android.content.ServiceConnection;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.util.Log;
 
 import com.syu.ipc.IModuleCallback;
 import com.syu.ipc.IRemoteModule;
 import com.syu.ipc.IRemoteToolkit;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 只读 CANBUS 客户端：绑定 com.syu.ms/app.ToolkitService，取 module 7。
+ *
+ * 调试版本会注册 0439 协议的全部数据码 0..213 + 1000(canbusId)，
+ * 并把收到的每一个 updateCode 原样记录为 DebugEvent。
  */
 public final class CanbusClient {
+    private static final String TAG = "CS55_DEBUG";
+
     public interface Listener {
         void onConnectionChanged(boolean connected, String message);
 
         void onSnapshot(Cs55Protocol.Snapshot snapshot);
 
+        void onDebugEvent(DebugEvent event);
+
         void onWarning(String message);
+    }
+
+    /**
+     * 一次 CANBUS 回调的完整快照，保留原始数组便于调试。
+     */
+    public static final class DebugEvent {
+        public final long seq;
+        public final long timeMs;
+        public final int code;
+        public final int[] ints;
+        public final float[] flts;
+        public final String[] strs;
+
+        public DebugEvent(long seq, long timeMs, int code, int[] ints, float[] flts, String[] strs) {
+            this.seq = seq;
+            this.timeMs = timeMs;
+            this.code = code;
+            this.ints = ints;
+            this.flts = flts;
+            this.strs = strs;
+        }
+
+        public String formatLine() {
+            StringBuilder sb = new StringBuilder();
+            sb.append(String.format(Locale.US, "%tT.%03d",
+                    new Date(timeMs), timeMs % 1000L));
+            sb.append("  #").append(seq);
+            sb.append("  code=").append(code);
+            String label = Cs55Protocol.debugLabel(code);
+            if (!label.isEmpty()) {
+                sb.append(" (").append(label).append(')');
+            }
+            if (ints != null) {
+                sb.append("  ints=").append(Arrays.toString(ints));
+            }
+            if (flts != null && flts.length > 0) {
+                sb.append("  flts=").append(Arrays.toString(flts));
+            }
+            if (strs != null && strs.length > 0) {
+                sb.append("  strs=").append(Arrays.toString(strs));
+            }
+            return sb.toString();
+        }
     }
 
     private static final String MS_PACKAGE = "com.syu.ms";
@@ -33,51 +87,16 @@ public final class CanbusClient {
     private static final int MODULE_CANBUS = 7;
     private static final long RETRY_DELAY_MS = 1500L;
 
-    // 只注册当前页面需要的数据，避免空调等高频数据引起无谓刷新。
-    // 后续若在 Cs55Protocol 中填入真实的 U_RPM / U_WATER_TEMP / U_TURBO_PRESSURE，
-    // buildRegisterCodes() 会自动把非负 code 加入注册列表。
-    private static final int[] REGISTER_CODES = buildRegisterCodes();
+    // 调试模式：注册 Callback_0439_RZC_Changan_CX70 的全部 0..213，另加 1000 车型 ID。
+    private static final int[] REGISTER_CODES = buildFullRegisterCodes();
 
-    private static int[] buildRegisterCodes() {
-        List<Integer> codes = new ArrayList<>();
-        codes.add(Cs55Protocol.U_CANBUS_ID);
-        codes.add(Cs55Protocol.U_DOOR_ENGINE);
-        codes.add(Cs55Protocol.U_DOOR_FL);
-        codes.add(Cs55Protocol.U_DOOR_FR);
-        codes.add(Cs55Protocol.U_DOOR_RL);
-        codes.add(Cs55Protocol.U_DOOR_RR);
-        codes.add(Cs55Protocol.U_DOOR_TRUNK);
-        codes.add(Cs55Protocol.U_OPTIMAL_OIL_EXPEND);
-        codes.add(Cs55Protocol.U_CUR_OIL_EXPEND);
-        codes.add(Cs55Protocol.U_DRIVING_MILEAGE);
-        codes.add(Cs55Protocol.U_CUR_TRIP_OIL_EXPEND);
-        codes.add(Cs55Protocol.U_TIRE_PRESSURE_FL);
-        codes.add(Cs55Protocol.U_TIRE_PRESSURE_FR);
-        codes.add(Cs55Protocol.U_TIRE_PRESSURE_RL);
-        codes.add(Cs55Protocol.U_TIRE_PRESSURE_RR);
-        codes.add(Cs55Protocol.U_TIRE_TEMP_FL);
-        codes.add(Cs55Protocol.U_TIRE_TEMP_FR);
-        codes.add(Cs55Protocol.U_TIRE_TEMP_RL);
-        codes.add(Cs55Protocol.U_TIRE_TEMP_RR);
-        codes.add(Cs55Protocol.U_TIRE_ALARM_FL);
-        codes.add(Cs55Protocol.U_TIRE_ALARM_FR);
-        codes.add(Cs55Protocol.U_TIRE_ALARM_RL);
-        codes.add(Cs55Protocol.U_TIRE_ALARM_RR);
-        addIfValid(codes, Cs55Protocol.U_RPM);
-        addIfValid(codes, Cs55Protocol.U_WATER_TEMP);
-        addIfValid(codes, Cs55Protocol.U_TURBO_PRESSURE);
-        int[] result = new int[codes.size()];
-        for (int i = 0; i < codes.size(); i++) {
-            result[i] = codes.get(i);
+    private static int[] buildFullRegisterCodes() {
+        int[] result = new int[Cs55Protocol.MAX_CODE + 1];
+        for (int i = 0; i < Cs55Protocol.MAX_CODE; i++) {
+            result[i] = i;
         }
+        result[Cs55Protocol.MAX_CODE] = Cs55Protocol.U_CANBUS_ID;
         return result;
-    }
-
-    private static void addIfValid(List<Integer> codes, int code) {
-        if (code < 0 || codes.contains(code)) {
-            return;
-        }
-        codes.add(code);
     }
 
     private final Context appContext;
@@ -90,6 +109,7 @@ public final class CanbusClient {
     private int canbusId = -1;
     private int lastCode = -1;
     private long lastUpdateMs = 0L;
+    private long debugSeq = 0L;
 
     private volatile boolean started;
     private volatile boolean bound;
@@ -107,30 +127,46 @@ public final class CanbusClient {
     private final IModuleCallback callback = new IModuleCallback.Stub() {
         @Override
         public void update(int updateCode, int[] ints, float[] flts, String[] strs) {
-            if (!started || ints == null || ints.length == 0) {
+            if (!started) {
                 return;
             }
-            int value = ints[0];
+            DebugEvent event;
             Cs55Protocol.Snapshot snapshot;
             synchronized (lock) {
+                long now = System.currentTimeMillis();
                 lastCode = updateCode;
-                lastUpdateMs = System.currentTimeMillis();
+                lastUpdateMs = now;
+                debugSeq++;
+                event = new DebugEvent(
+                        debugSeq,
+                        now,
+                        updateCode,
+                        ints == null ? null : ints.clone(),
+                        flts == null ? null : flts.clone(),
+                        strs == null ? null : strs.clone());
+
+                boolean hasInt = ints != null && ints.length > 0;
+                int value = hasInt ? ints[0] : 0;
                 if (updateCode == Cs55Protocol.U_CANBUS_ID) {
-                    canbusId = value;
-                } else if (updateCode >= 0 && updateCode < Cs55Protocol.MAX_CODE) {
+                    if (hasInt) {
+                        canbusId = value;
+                    }
+                } else if (updateCode >= 0 && updateCode < Cs55Protocol.MAX_CODE && hasInt) {
                     data[updateCode] = value;
                     seen[updateCode] = true;
-                } else {
-                    return;
                 }
                 snapshot = new Cs55Protocol.Snapshot(
                         canbusId, data.clone(), seen.clone(), lastCode, lastUpdateMs);
             }
+            final DebugEvent finalEvent = event;
+            final Cs55Protocol.Snapshot finalSnapshot = snapshot;
+            Log.d(TAG, finalEvent.formatLine());
             mainHandler.post(new Runnable() {
                 @Override
                 public void run() {
                     if (started) {
-                        listener.onSnapshot(snapshot);
+                        listener.onDebugEvent(finalEvent);
+                        listener.onSnapshot(finalSnapshot);
                     }
                 }
             });
@@ -166,7 +202,7 @@ public final class CanbusClient {
                 for (int code : REGISTER_CODES) {
                     module.register(callback, code, 1);
                 }
-                reportConnection(true, "已连接 MainServer（CANBUS）");
+                reportConnection(true, "已连接 MainServer（CANBUS 全量调试）");
             } catch (Throwable t) {
                 reportWarning("注册 CANBUS 回调失败: " + t.getMessage());
                 disconnectAndRetry();
@@ -229,6 +265,7 @@ public final class CanbusClient {
         canbusId = -1;
         lastCode = -1;
         lastUpdateMs = 0L;
+        debugSeq = 0L;
         for (int i = 0; i < data.length; i++) {
             data[i] = 0;
             seen[i] = false;

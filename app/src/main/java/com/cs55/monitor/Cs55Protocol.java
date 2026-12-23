@@ -66,6 +66,72 @@ public final class Cs55Protocol {
         return canbusId == CANBUS_ID_RZC_439 || canbusId == CANBUS_ID_RZC_452_H;
     }
 
+    /**
+     * 调试模式使用的 code 中文标签，未知 code 返回空字符串。
+     */
+    public static String debugLabel(int code) {
+        switch (code) {
+            case U_CANBUS_ID: return "canbusId 车型协议 ID";
+            case U_DOOR_ENGINE: return "发动机盖";
+            case U_DOOR_FL: return "左前门";
+            case U_DOOR_FR: return "右前门";
+            case U_DOOR_RL: return "左后门";
+            case U_DOOR_RR: return "右后门";
+            case U_DOOR_TRUNK: return "后备箱";
+            case U_OPTIMAL_OIL_EXPEND: return "理论最优油耗/模式";
+            case U_CUR_OIL_EXPEND: return "瞬时油耗";
+            case U_DRIVING_MILEAGE: return "行驶/续航里程";
+            case U_CUR_TRIP_OIL_EXPEND: return "单程油耗";
+            case U_TIRE_PRESSURE_FL: return "左前胎压";
+            case U_TIRE_PRESSURE_FR: return "右前胎压";
+            case U_TIRE_PRESSURE_RL: return "左后胎压";
+            case U_TIRE_PRESSURE_RR: return "右后胎压";
+            case U_TIRE_TEMP_FL: return "左前胎温";
+            case U_TIRE_TEMP_FR: return "右前胎温";
+            case U_TIRE_TEMP_RL: return "左后胎温";
+            case U_TIRE_TEMP_RR: return "右后胎温";
+            case U_TIRE_ALARM_FL: return "左前胎压报警";
+            case U_TIRE_ALARM_FR: return "右前胎压报警";
+            case U_TIRE_ALARM_RL: return "左后胎压报警";
+            case U_TIRE_ALARM_RR: return "右后胎压报警";
+            case 114: return "右转向摄像头";
+            case 115: return "后视镜折叠";
+            case 116: return "恢复车辆设置";
+            case 117: return "倒车雨刷辅助";
+            case 118: return "遥控解锁";
+            case 119: return "行车自动落锁";
+            case 120: return "熄火自动落锁";
+            case 121: return "关窗/关顶窗";
+            case 122: return "自动空调";
+            case 123: return "开窗通风";
+            case 124: return "空调自动干燥";
+            case 125: return "前灯延时";
+            case 126: return "一键转向次数";
+            case 127: return "胎压复位";
+            case 128: return "冰雪音量";
+            case 129: return "提示音量";
+            case 130: return "报警音量";
+            case 131: return "部分自动解锁";
+            case 132: return "空调自动清洁";
+            case 133: return "车窗延时";
+            case 134: return "车窗灯光";
+            case 135: return "遥控车窗";
+            case 136: return "喇叭音效模式";
+            case 137: return "解锁反馈模式";
+            case 139: return "日间行车灯";
+            case 140: return "氛围灯开关";
+            case 141: return "自动远光";
+            case 154: return "氛围灯亮度";
+            case 165: return "氛围灯颜色";
+            case 168: return "驾驶模式记忆";
+            case 169: return "氛围灯自动";
+            case 170: return "氛围灯自动类型";
+            case 171: return "仪表蜂鸣音量";
+            case 172: return "仪表主题";
+            default: return "";
+        }
+    }
+
     public static boolean pressureValid(int raw) {
         return raw > 0 && raw != 255;
     }

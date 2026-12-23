@@ -442,7 +442,118 @@
                     android:text="等待数据..."
                     android:textColor="@color/text_muted"
                     android:textSize="10sp" />
+
+                <TextView
+                    android:id="@+id/btnOpenDebug"
+                    style="@style/DebugAction"
+                    android:layout_marginTop="10dp"
+                    android:text="打开全量 updateCode 调试流 →" />
             </LinearLayout>
         </LinearLayout>
     </ScrollView>
+
+    <!-- 全量 updateCode 调试覆盖层 -->
+    <LinearLayout
+        android:id="@+id/debugOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/bg_cockpit"
+        android:clickable="true"
+        android:focusable="true"
+        android:orientation="vertical"
+        android:padding="16dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    style="@style/Eyebrow"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="CANBUS DEBUG / FULL STREAM" />
+
+                <TextView
+                    style="@style/ScreenTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="全量 updateCode"
+                    android:textSize="26sp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/btnCloseDebug"
+                style="@style/DebugAction"
+                android:text="返回" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/tvDebugSummary"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:fontFamily="monospace"
+            android:text="等待数据..."
+            android:textColor="@color/accent_cyan"
+            android:textSize="10sp" />
+
+        <TextView
+            android:id="@+id/tvDebugCodes"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:ellipsize="end"
+            android:fontFamily="monospace"
+            android:lineSpacingExtra="2dp"
+            android:maxLines="5"
+            android:text="已上报 code：（等待数据）"
+            android:textColor="@color/text_secondary"
+            android:textSize="9.5sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/btnCopyDebug"
+                style="@style/DebugAction"
+                android:text="复制日志" />
+
+            <TextView
+                android:id="@+id/btnClearDebug"
+                style="@style/DebugAction"
+                android:layout_marginLeft="8dp"
+                android:text="清空" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="10dp"
+            android:background="#18262E" />
+
+        <ListView
+            android:id="@+id/lvDebug"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="4dp"
+            android:layout_weight="1"
+            android:divider="#18262E"
+            android:dividerHeight="1dp"
+            android:listSelector="@android:color/transparent"
+            android:scrollbars="none"
+            android:transcriptMode="alwaysScroll" />
+    </LinearLayout>
 </FrameLayout>

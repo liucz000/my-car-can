@@ -1,16 +1,27 @@
 package com.cs55.monitor;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.view.View;
 import android.view.animation.DecelerateInterpolator;
+import android.widget.ArrayAdapter;
+import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.TextView;
+import android.widget.Toast;
 
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.Locale;
+import java.util.TreeSet;
 
 public class MainActivity extends Activity implements CanbusClient.Listener {
+    private static final int MAX_DEBUG_LINES = 1000;
+
     private CanbusClient client;
 
     private TextView tvStatus;
@@ -27,6 +38,16 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
     private GaugeView gaugeWater;
     private GaugeView gaugeTurbo;
 
+    private LinearLayout debugOverlay;
+    private TextView tvDebugSummary;
+    private TextView tvDebugCodes;
+    private ListView lvDebug;
+    private ArrayAdapter<String> debugAdapter;
+    private final ArrayList<String> debugLines = new ArrayList<>();
+    private final TreeSet<Integer> debugCodes = new TreeSet<>();
+    private int debugEventCount = 0;
+    private int lastCanbusId = -1;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -37,6 +58,7 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
 
         bindViews();
         configureGauges();
+        setupDebugOverlay();
         animateEntrance();
 
         client = new CanbusClient(this, this);
@@ -45,6 +67,7 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
     @Override
     protected void onStart() {
         super.onStart();
+        resetDebugLog(false);
         client.start();
     }
 
@@ -52,6 +75,15 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
     protected void onStop() {
         client.stop();
         super.onStop();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (debugOverlay != null && debugOverlay.getVisibility() == View.VISIBLE) {
+            showDebugOverlay(false);
+        } else {
+            super.onBackPressed();
+        }
     }
 
     private void bindViews() {
@@ -68,6 +100,43 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
         gaugeRpm = findViewById(R.id.gaugeRpm);
         gaugeWater = findViewById(R.id.gaugeWater);
         gaugeTurbo = findViewById(R.id.gaugeTurbo);
+
+        debugOverlay = findViewById(R.id.debugOverlay);
+        tvDebugSummary = findViewById(R.id.tvDebugSummary);
+        tvDebugCodes = findViewById(R.id.tvDebugCodes);
+        lvDebug = findViewById(R.id.lvDebug);
+    }
+
+    private void setupDebugOverlay() {
+        debugAdapter = new ArrayAdapter<>(this, R.layout.item_debug_event, debugLines);
+        lvDebug.setAdapter(debugAdapter);
+        lvDebug.setTranscriptMode(ListView.TRANSCRIPT_MODE_ALWAYS_SCROLL);
+
+        findViewById(R.id.btnOpenDebug).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showDebugOverlay(true);
+            }
+        });
+        findViewById(R.id.btnCloseDebug).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showDebugOverlay(false);
+            }
+        });
+        findViewById(R.id.btnCopyDebug).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                copyDebugLog();
+            }
+        });
+        findViewById(R.id.btnClearDebug).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                resetDebugLog(true);
+            }
+        });
+        updateDebugSummary();
     }
 
     private void configureGauges() {
@@ -123,7 +192,23 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
         render(s);
     }
 
+    @Override
+    public void onDebugEvent(CanbusClient.DebugEvent event) {
+        debugEventCount++;
+        debugCodes.add(event.code);
+        debugLines.add(event.formatLine());
+        while (debugLines.size() > MAX_DEBUG_LINES) {
+            debugLines.remove(0);
+        }
+        debugAdapter.notifyDataSetChanged();
+        if (debugOverlay != null && debugOverlay.getVisibility() == View.VISIBLE) {
+            lvDebug.setSelection(debugAdapter.getCount() - 1);
+        }
+        updateDebugSummary();
+    }
+
     private void render(Cs55Protocol.Snapshot s) {
+        lastCanbusId = s.canbusId;
         if (s.canbusId < 0) {
             tvCanbusId.setText("canbusId 等待上报");
             tvCanbusId.setTextColor(Color.parseColor("#8096A3"));
@@ -172,8 +257,77 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
                     ? s.canbusId : s.value(s.lastCode);
             String time = String.format(Locale.US, "%tT", new Date(s.lastUpdateMs));
             tvDebug.setText(String.format(Locale.US,
-                    "canbusId=%d · lastCode=%d · value=%d · %s",
+                    "全量注册 0~213 · canbusId=%d · lastCode=%d · value=%d · %s",
                     s.canbusId, s.lastCode, lastValue, time));
         }
+        updateDebugSummary();
+    }
+
+    private void updateDebugSummary() {
+        if (tvDebugSummary == null || tvDebugCodes == null) {
+            return;
+        }
+        String idText = lastCanbusId >= 0 ? "canbusId=" + lastCanbusId : "canbusId 未知";
+        tvDebugSummary.setText(String.format(Locale.US,
+                "事件 %d · 不同 code %d · 保留 %d 条 · %s",
+                debugEventCount, debugCodes.size(), debugLines.size(), idText));
+
+        StringBuilder sb = new StringBuilder("已上报 code：");
+        if (debugCodes.isEmpty()) {
+            sb.append("（等待数据）");
+        } else {
+            for (Integer code : debugCodes) {
+                sb.append(code);
+                String label = Cs55Protocol.debugLabel(code);
+                if (!label.isEmpty()) {
+                    sb.append('(').append(label).append(')');
+                }
+                sb.append("  ");
+            }
+        }
+        tvDebugCodes.setText(sb.toString());
+    }
+
+    private void resetDebugLog(boolean showToast) {
+        debugEventCount = 0;
+        debugCodes.clear();
+        debugLines.clear();
+        if (debugAdapter != null) {
+            debugAdapter.notifyDataSetChanged();
+        }
+        updateDebugSummary();
+        if (showToast) {
+            Toast.makeText(this, "调试日志已清空", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void showDebugOverlay(boolean show) {
+        if (debugOverlay == null) {
+            return;
+        }
+        debugOverlay.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (show) {
+            debugOverlay.bringToFront();
+            updateDebugSummary();
+            if (debugAdapter.getCount() > 0) {
+                lvDebug.setSelection(debugAdapter.getCount() - 1);
+            }
+        }
+    }
+
+    private void copyDebugLog() {
+        StringBuilder report = new StringBuilder();
+        report.append(tvDebugSummary.getText()).append('\n');
+        report.append(tvDebugCodes.getText()).append("\n\n");
+        for (String line : debugLines) {
+            report.append(line).append('\n');
+        }
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm == null) {
+            Toast.makeText(this, "剪贴板不可用", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        cm.setPrimaryClip(ClipData.newPlainText("CS55 CANBUS debug", report.toString()));
+        Toast.makeText(this, "已复制 " + debugLines.size() + " 条调试日志", Toast.LENGTH_SHORT).show();
     }
 }
