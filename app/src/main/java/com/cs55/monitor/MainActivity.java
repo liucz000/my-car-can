@@ -1,15 +1,16 @@
 package com.cs55.monitor;
 
+import android.Manifest;
 import android.app.Activity;
-import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
-import android.content.IntentFilter;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
-import android.os.BatteryManager;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.ArrayAdapter;
@@ -18,9 +19,11 @@ import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.io.BufferedReader;
-import java.io.FileInputStream;
-import java.io.InputStreamReader;
+import com.cs55.monitor.push.AddressInfo;
+import com.cs55.monitor.push.LiveState;
+import com.cs55.monitor.push.LocationFix;
+import com.cs55.monitor.push.LocationPushService;
+
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.Locale;
@@ -28,6 +31,7 @@ import java.util.TreeSet;
 
 public class MainActivity extends Activity implements CanbusClient.Listener {
     private static final int MAX_DEBUG_LINES = 1000;
+    private static final int REQ_LOCATION = 2001;
 
     private CanbusClient client;
 
@@ -37,20 +41,12 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
     private TextView tvOilCurrentRaw;
     private TextView tvOilTrip;
     private TextView tvMileage;
-    private TextView tvVoltage;
-    private TextView tvVoltageRaw;
     private TextView tvSteeringAngle;
     private TextView tvSteeringRaw;
-    private TextView tvFuelLevel;
-    private TextView tvFuelLevelRaw;
     private TextView tvDebug;
-    private int batteryVoltageMv = -1;
 
     private DoorDiagramView doorDiagram;
     private TireDiagramView tireDiagram;
-    private GaugeView gaugeRpm;
-    private GaugeView gaugeWater;
-    private GaugeView gaugeTurbo;
 
     private LinearLayout debugOverlay;
     private TextView tvDebugSummary;
@@ -62,6 +58,22 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
     private int debugEventCount = 0;
     private int lastCanbusId = -1;
 
+    // 定位推送面板
+    private final LiveState live = LiveState.get();
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private TextView tvLocAddress;
+    private TextView tvLocDetail;
+    private TextView tvLocCoords;
+    private TextView tvLocStatus;
+
+    private final Runnable locationRefresh = new Runnable() {
+        @Override
+        public void run() {
+            renderLocation();
+            uiHandler.postDelayed(this, 1000L);
+        }
+    };
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -71,46 +83,33 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
         root.setBackground(new CockpitBackgroundDrawable(getResources().getDisplayMetrics().density));
 
         bindViews();
-        configureGauges();
         setupDebugOverlay();
+        setupLocationPanel();
         animateEntrance();
 
         client = new CanbusClient(this, this);
     }
 
-    private final BroadcastReceiver batteryReceiver = new BroadcastReceiver() {
-        @Override
-        public void onReceive(Context context, Intent intent) {
-            updateBatteryFromIntent(intent);
-        }
-    };
-
     @Override
     protected void onStart() {
         super.onStart();
         resetDebugLog(false);
-        registerReceiver(batteryReceiver, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-        Intent battery = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-        if (battery != null) {
-            updateBatteryFromIntent(battery);
-        }
-        if (batteryVoltageMv <= 0) {
-            int fallbackMv = readSysfsVoltageMv();
-            if (fallbackMv > 0) {
-                updateBatteryVoltage(fallbackMv);
-            }
-        }
         client.start();
+        uiHandler.removeCallbacks(locationRefresh);
+        uiHandler.post(locationRefresh);
     }
 
     @Override
     protected void onStop() {
-        try {
-            unregisterReceiver(batteryReceiver);
-        } catch (Throwable ignored) {
-        }
+        uiHandler.removeCallbacks(locationRefresh);
         client.stop();
         super.onStop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        uiHandler.removeCallbacksAndMessages(null);
+        super.onDestroy();
     }
 
     @Override
@@ -129,25 +128,139 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
         tvOilCurrentRaw = findViewById(R.id.tvOilCurrentRaw);
         tvOilTrip = findViewById(R.id.tvOilTrip);
         tvMileage = findViewById(R.id.tvMileage);
-        tvVoltage = findViewById(R.id.tvVoltage);
-        tvVoltageRaw = findViewById(R.id.tvVoltageRaw);
         tvSteeringAngle = findViewById(R.id.tvSteeringAngle);
         tvSteeringRaw = findViewById(R.id.tvSteeringRaw);
-        tvFuelLevel = findViewById(R.id.tvFuelLevel);
-        tvFuelLevelRaw = findViewById(R.id.tvFuelLevelRaw);
         tvDebug = findViewById(R.id.tvDebug);
 
         doorDiagram = findViewById(R.id.doorDiagram);
         tireDiagram = findViewById(R.id.tireDiagram);
-        gaugeRpm = findViewById(R.id.gaugeRpm);
-        gaugeWater = findViewById(R.id.gaugeWater);
-        gaugeTurbo = findViewById(R.id.gaugeTurbo);
 
         debugOverlay = findViewById(R.id.debugOverlay);
         tvDebugSummary = findViewById(R.id.tvDebugSummary);
         tvDebugCodes = findViewById(R.id.tvDebugCodes);
         lvDebug = findViewById(R.id.lvDebug);
+
+        tvLocAddress = findViewById(R.id.tvLocAddress);
+        tvLocDetail = findViewById(R.id.tvLocDetail);
+        tvLocCoords = findViewById(R.id.tvLocCoords);
+        tvLocStatus = findViewById(R.id.tvLocStatus);
     }
+
+    // ---------------- 定位推送面板 ----------------
+
+    private void setupLocationPanel() {
+        findViewById(R.id.btnLocStart).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (ensureLocationPermission()) {
+                    LocationPushService.start(MainActivity.this);
+                    Toast.makeText(MainActivity.this, "定位推送已启动", Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+        findViewById(R.id.btnLocStop).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                LocationPushService.stop(MainActivity.this);
+                Toast.makeText(MainActivity.this, "定位推送已停止", Toast.LENGTH_SHORT).show();
+            }
+        });
+        findViewById(R.id.btnLocPush).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (ensureLocationPermission()) {
+                    LocationPushService.requestPushNow(MainActivity.this);
+                    Toast.makeText(MainActivity.this, "已请求推送当前位置", Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+        findViewById(R.id.btnLocSettings).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(MainActivity.this, PushSettingsActivity.class));
+            }
+        });
+        renderLocation();
+    }
+
+    private boolean ensureLocationPermission() {
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED) {
+            return true;
+        }
+        requestPermissions(new String[]{
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+        }, REQ_LOCATION);
+        return false;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != REQ_LOCATION) {
+            return;
+        }
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED) {
+            LocationPushService.start(this);
+            Toast.makeText(this, "定位推送已启动", Toast.LENGTH_SHORT).show();
+        } else {
+            Toast.makeText(this, "缺少定位权限，无法启动定位推送", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void renderLocation() {
+        if (tvLocAddress == null) {
+            return;
+        }
+        LocationFix fix = live.lastFix;
+        AddressInfo addr = live.lastAddress;
+        if (addr != null) {
+            String head = (addr.poi != null && !addr.poi.isEmpty())
+                    ? addr.poi
+                    : (addr.formatted != null && !addr.formatted.isEmpty() ? addr.formatted : addr.shortLine());
+            tvLocAddress.setText(head);
+            tvLocDetail.setText(addr.shortLine() + " · 来源 " + addr.source);
+        } else {
+            tvLocAddress.setText(fix != null ? "已定位，正在解析地址..." : "等待定位...");
+            tvLocDetail.setText(live.serviceRunning ? "定位中" : "未启动定位推送服务");
+        }
+        if (fix != null) {
+            tvLocCoords.setText(String.format(Locale.US, "%.5f, %.5f · ±%.0fm · %s",
+                    fix.lat, fix.lon, fix.accuracyM, fix.provider));
+        } else {
+            tvLocCoords.setText("—");
+        }
+
+        StringBuilder sb = new StringBuilder();
+        sb.append(live.serviceRunning ? "服务：运行中" : "服务：未启动");
+        sb.append(" · 待发送 ").append(live.pendingMessages).append(" 条");
+        if (live.tripRunning) {
+            sb.append("\n行程中 · ").append(String.format(Locale.US, "%.2f km", live.tripDistanceKm))
+                    .append(" · ").append(formatDuration(live.tripDurationSec));
+        } else {
+            sb.append(" · 行程空闲");
+        }
+        if (live.lastEvent != null && !live.lastEvent.isEmpty()) {
+            sb.append("\n最近事件：").append(live.lastEvent);
+        }
+        boolean hasError = live.lastError != null && !live.lastError.isEmpty();
+        if (hasError) {
+            sb.append("\n错误：").append(live.lastError);
+        }
+        tvLocStatus.setText(sb.toString());
+        tvLocStatus.setTextColor(Color.parseColor(hasError ? "#FFC66D" : "#8096A3"));
+    }
+
+    private static String formatDuration(long sec) {
+        if (sec >= 3600) {
+            return String.format(Locale.US, "%d:%02d:%02d", sec / 3600, sec % 3600 / 60, sec % 60);
+        }
+        return String.format(Locale.US, "%d:%02d", sec / 60, sec % 60);
+    }
+
+    // ---------------- 调试覆盖层 ----------------
 
     private void setupDebugOverlay() {
         debugAdapter = new ArrayAdapter<>(this, R.layout.item_debug_event, debugLines);
@@ -181,19 +294,13 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
         updateDebugSummary();
     }
 
-    private void configureGauges() {
-        gaugeRpm.setConfig("转速 RPM", "r/min", 8000f, 0xFFFFB84D);
-        gaugeWater.setConfig("水温 TEMP", "℃", 120f, 0xFF4CE0E6);
-        gaugeTurbo.setConfig("涡轮 BOOST", "kPa", 200f, 0xFFFF5D5D);
-    }
-
     private void animateEntrance() {
         int[] ids = {
                 R.id.panelDoors,
                 R.id.panelTires,
                 R.id.panelVehicle,
                 R.id.panelEconomy,
-                R.id.panelEngine,
+                R.id.panelLocation,
                 R.id.panelDebug
         };
         float offset = 18f * getResources().getDisplayMetrics().density;
@@ -281,26 +388,6 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
                 s.steeringSeen, s.steeringRaw));
         tvSteeringRaw.setText(Cs55Protocol.steeringRawText(
                 s.steeringSeen, s.steeringRaw));
-        tvFuelLevel.setText(Cs55Protocol.fuelLevelValueText(s));
-        tvFuelLevelRaw.setText(Cs55Protocol.fuelLevelRawText(s));
-
-        boolean rpmDefined = Cs55Protocol.U_RPM >= 0;
-        gaugeRpm.setReading(
-                rpmDefined ? s.value(Cs55Protocol.U_RPM) : Float.NaN,
-                rpmDefined && s.seen(Cs55Protocol.U_RPM),
-                rpmDefined);
-
-        boolean waterDefined = Cs55Protocol.U_WATER_TEMP >= 0;
-        gaugeWater.setReading(
-                waterDefined ? s.value(Cs55Protocol.U_WATER_TEMP) : Float.NaN,
-                waterDefined && s.seen(Cs55Protocol.U_WATER_TEMP),
-                waterDefined);
-
-        boolean turboDefined = Cs55Protocol.U_TURBO_PRESSURE >= 0;
-        gaugeTurbo.setReading(
-                turboDefined ? s.value(Cs55Protocol.U_TURBO_PRESSURE) : Float.NaN,
-                turboDefined && s.seen(Cs55Protocol.U_TURBO_PRESSURE),
-                turboDefined);
 
         if (s.lastCode >= 0) {
             int lastValue = s.lastCode == Cs55Protocol.U_CANBUS_ID
@@ -379,57 +466,5 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
         }
         cm.setPrimaryClip(ClipData.newPlainText("CS55 CANBUS debug", report.toString()));
         Toast.makeText(this, "已复制 " + debugLines.size() + " 条调试日志", Toast.LENGTH_SHORT).show();
-    }
-
-    private void updateBatteryFromIntent(Intent intent) {
-        if (intent == null) {
-            return;
-        }
-        int mv = intent.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1);
-        if (mv > 0) {
-            updateBatteryVoltage(mv);
-        }
-    }
-
-    private void updateBatteryVoltage(int mv) {
-        batteryVoltageMv = mv;
-        if (tvVoltage != null) {
-            tvVoltage.setText(String.format(Locale.US, "%.1f", mv / 1000.0f));
-        }
-        if (tvVoltageRaw != null) {
-            tvVoltageRaw.setText(String.format(Locale.US,
-                    "RAW %d mV · Android BatteryManager", mv));
-        }
-    }
-
-    private int readSysfsVoltageMv() {
-        String[] paths = {
-                "/sys/class/power_supply/battery/voltage_now",
-                "/sys/class/power_supply/battery/voltage_avg",
-                "/sys/class/power_supply/battery/batt_vol"
-        };
-        for (String path : paths) {
-            BufferedReader reader = null;
-            try {
-                reader = new BufferedReader(new InputStreamReader(new FileInputStream(path)));
-                String line = reader.readLine();
-                if (line == null) {
-                    continue;
-                }
-                int raw = Integer.parseInt(line.trim());
-                if (raw > 0) {
-                    return raw > 100000 ? raw / 1000 : raw;
-                }
-            } catch (Throwable ignored) {
-            } finally {
-                if (reader != null) {
-                    try {
-                        reader.close();
-                    } catch (Throwable ignored) {
-                    }
-                }
-            }
-        }
-        return -1;
     }
 }
