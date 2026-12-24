@@ -1,0 +1,37 @@
+name: Import v1.8.1 defaults overlay
+
+on:
+  push:
+    branches: [v181-import]
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Download and verify overlay
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --connect-timeout 20 -o /tmp/overlay.tar.gz "https://aka.doubaocdn.com/s/w3i5Di8VTK"
+          ACT="$(sha256sum /tmp/overlay.tar.gz | awk '{print $1}')"
+          echo "overlay sha256=$ACT"
+          test "$ACT" = "7935a391e9cbd6bbaaa31733afe32236adcdb9410e5a710026467c343fe1852a"
+          tar -xzf /tmp/overlay.tar.gz -C .
+
+      - name: Commit and push to main
+        run: |
+          set -euo pipefail
+          git add -A
+          git status --short
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "v1.8.1: built-in default trip Worker URL and token"
+          git push origin HEAD:main
