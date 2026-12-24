@@ -11,16 +11,19 @@
 - 车机系统：Android 10（API 29）
 - 应用类型：只读车辆信息展示，**不下发任何控制/写入指令**
 - 运行方式：使用 `android.uid.system` + 车机 platform 签名安装
-- 当前显示：
+- 当前显示（v1.6）：
   - 车门 / 前盖 / 后备箱
   - 胎压 / 胎温 / 胎压报警
   - 瞬时油耗 / 单程油耗（原始值目前为 0，见后文）
   - 行车里程（已修复为 `raw / 10`，单位 km）
-  - 电瓶电压（Android BatteryManager / sysfs）
   - 方向盘角度（MainServer module 0 code 41）
-  - 油量卡片（占位，协议未上报）
-  - 转速 / 水温 / 涡轮压力（占位，协议未上报）
+  - 定位推送：当前位置地址 + 企业微信机器人卡片（移植自 CarTripNotifier）
   - 全量 `updateCode` 调试流覆盖层
+
+> **v1.6 变更**
+> - 移除读不到数据的占位功能：电瓶电压、油量、转速 / 水温 / 涡轮压力（含 `GaugeView`、`Cs55Protocol` 中 `-1` 槽位与 BatteryManager 接收器）。
+> - 新增 `05 定位推送` 面板、`PushSettingsActivity`、`LocationPushService`（`foregroundServiceType=location`）与 `com.cs55.monitor.push` 子包：GPS/网络定位 → WGS84→GCJ-02 → 高德逆地理（和风兜底）→ 企业微信机器人 News/Markdown 卡片，带落盘离线队列。
+> - 原 CarTripNotifier 用转速判定点火/熄火，本车没有转速，改为 GPS 速度判定行程：≥15km/h 持续 10s 算「出发」，<3km/h 持续 120s 算「停车」；另有「立即推送」手动推送当前位置。
 
 ### 重要安全约束
 
@@ -89,9 +92,9 @@
 
 因此不要再从 `Callback_0439_RZC_Changan_CX70` 里找转速/水温/涡轮/油量/电压；这些必须走 OBD、原始 CAN，或 MainServer 其他模块。
 
-### 2.4 电压数据来源
+### 2.4 电压数据来源（历史：v1.6 已移除该占位）
 
-0439 回调没有电压码。当前实现：
+0439 回调没有电压码。v1.5 曾用如下实现（v1.6 已整体删除）：
 
 1. 监听 `Intent.ACTION_BATTERY_CHANGED`
 2. 读取 `BatteryManager.EXTRA_VOLTAGE`（mV）
@@ -128,10 +131,10 @@
 
 如果实车一直显示“等待 MAIN module code 41”，说明 RZ-ChAn04/MCU 没有把角度上报给 MainServer，需要 OBD/原始 CAN 补充。
 
-### 2.6 油量 / 油耗现状
+### 2.6 油量 / 油耗现状（历史：v1.6 已移除油量占位）
 
 - 0439 协议无剩余油量字段，日志确认全量 code 中没有油量
-- UI 已预留 `U_FUEL_LEVEL = -1`，显示 `-- %` 和“0439 未上报油量 · 需 OBD/CAN”
+- v1.5 曾预留 `U_FUEL_LEVEL = -1` 占位卡片（v1.6 已删除）
 - 油耗 99/101：
   - 原 `com.syu.canbus` 没有 18 款 CS55 的油耗 UI
   - 当前按 `0.1 L/100km` 估算（`OIL_SCALE_L_PER_100KM = 0.1f`）
@@ -147,22 +150,35 @@
 ```text
 Cs55Monitor/
 ├── .github/workflows/build-release.yml   # GitHub Actions 构建+签名+artifact
-├── app/build.gradle                      # compileSdk 30, min/target 29, version 1.5(6)
-├── app/src/main/AndroidManifest.xml      # sharedUserId=android.uid.system
+├── app/build.gradle                      # compileSdk 30, min/target 29, version 1.6(7)
+├── app/src/main/AndroidManifest.xml      # sharedUserId=android.uid.system + 定位/前台服务权限
 ├── app/src/main/java/com/cs55/monitor/
-│   ├── MainActivity.java                 # UI、电池接收、调试覆盖层、状态渲染
+│   ├── MainActivity.java                 # UI、定位推送面板、调试覆盖层、状态渲染
+│   ├── PushSettingsActivity.java         # 定位推送设置页（Key / webhook / 模板 / 自动行程）
 │   ├── CanbusClient.java                 # 绑定 MainServer，module 7 + module 0 注册/回调/重连
 │   ├── Cs55Protocol.java                 # 0439 code 定义、换算、Snapshot、调试标签
 │   ├── DoorDiagramView.java              # 自绘车门/前盖/后备箱状态
 │   ├── TireDiagramView.java              # 自绘四轮胎压/胎温卡片
-│   ├── GaugeView.java                    # 自绘仪表（转速/水温/涡轮占位）
-│   └── CockpitBackgroundDrawable.java    # 深色 HUD 背景
+│   ├── CockpitBackgroundDrawable.java    # 深色 HUD 背景
+│   └── push/                             # 定位推送模块（Java 移植自 CarTripNotifier）
+│       ├── PushConfig.java               # SharedPreferences：高德/和风 Key、webhook、模板、开关
+│       ├── LocationFix.java / AddressInfo.java / LiveState.java
+│       ├── GeoTransform.java             # WGS84 → GCJ-02
+│       ├── LocationEngine.java           # GPS + 网络定位，综合误差选点，800ms 限频
+│       ├── AddressResolver.java          # 高德逆地理为主、和风兜底，45s/40m 缓存
+│       ├── HttpLite.java                 # HttpURLConnection GET/POST
+│       ├── TemplateRenderer.java         # 占位符替换 + JSON 转义
+│       ├── WeComBot.java                 # 企业微信机器人发送 + errcode 校验
+│       ├── Outbox.java                   # 落盘离线队列、幂等、指数退避
+│       ├── PushCards.java                # 占位符取值（当前位置 / 出发 / 停车）
+│       └── LocationPushService.java      # 定位推送前台服务
 ├── app/src/main/java/com/syu/ipc/        # 兼容 MainServer 的 AIDL 接口副本
 │   ├── IRemoteToolkit.java
 │   ├── IRemoteModule.java
 │   ├── IModuleCallback.java
 │   └── ModuleObject.java
 ├── app/src/main/res/layout/activity_main.xml
+├── app/src/main/res/layout/activity_push_settings.xml
 ├── app/src/main/res/values/{colors,styles}.xml
 ├── app/src/main/res/drawable/...
 ├── signing/
@@ -271,29 +287,25 @@ adb logcat -s CS55_DEBUG
 1. 顶部状态：连接状态胶囊、canbusId
 2. `01 / 车身 DOORS`：`DoorDiagramView`
 3. `02 / 胎压 TPMS`：`TireDiagramView`
-4. `03 / 车辆状态 VEHICLE`：三卡片
-   - 电瓶电压 `tvVoltage` / `tvVoltageRaw`
-   - 方向盘角度 `tvSteeringAngle` / `tvSteeringRaw`
-   - 油量 `tvFuelLevel` / `tvFuelLevelRaw`（当前占位）
+4. `03 / 转向 STEERING`：方向盘角度 `tvSteeringAngle` / `tvSteeringRaw`（唯一能读到的车辆状态量）
 5. `04 / 能耗 ECONOMY`
    - 瞬时油耗 `tvOilCurrent` / `tvOilCurrentRaw`
    - 单程油耗 `tvOilTrip`
    - 行车里程 `tvMileage`
-6. `05 / 发动机 ENGINE`
-   - 三个 `GaugeView`：转速、水温、涡轮压力（均占位）
+6. `05 / 定位推送 LOCATION`
+   - 地址 `tvLocAddress` / 详情 `tvLocDetail` / 坐标 `tvLocCoords` / 状态 `tvLocStatus`
+   - 按钮：`btnLocStart` 启动推送、`btnLocStop` 停止推送、`btnLocPush` 立即推送、`btnLocSettings` 推送设置
 7. `STREAM / 调试` + 打开全量调试流按钮
 8. `debugOverlay` 全屏覆盖层
 
-### 3.8 电池接收器
+### 3.8 定位推送模块
 
-`MainActivity.onStart()`：
-
-- `registerReceiver(batteryReceiver, ACTION_BATTERY_CHANGED)`
-- 用 `registerReceiver(null, filter)` 获取 sticky intent
-- 解析 `BatteryManager.EXTRA_VOLTAGE`（mV）
-- 失败则 `readSysfsVoltageMv()`
-
-`onStop()` 注销 receiver，避免泄漏。
+- `LocationPushService`：`foregroundServiceType=location` 的前台服务，主线程 tick（1s）负责地址限频解析（10s）、行程判定、离线队列补发（15s）、通知刷新（5s）；网络/逆地理/推送都在单线程 `ioExec` 上串行执行。
+- 行程判定（无转速的替代方案）：GPS 速度 ≥15km/h 持续 10s → 推「车辆出发」卡片；<3km/h 持续 120s → 推「车辆停车」卡片（里程/时长由定位积分 + haversine 得出，带跳点过滤与 200km/h 上限）。
+- 地址：`GeoTransform` 把 GPS 的 WGS84 转 GCJ-02 后请求高德 `v3/geocode/regeo`（`extensions=all`，取省/市/区/镇/街道/门牌/POI/邻近道路）；失败时用和风 `geoapi`（WGS84 两位小数）兜底。两者都没配置时显示「未配置 Key」。
+- 推送：模板是整段企业微信 JSON body，占位符 `{标题} {描述} {地址} {道路} {下条道路} {poi} {坐标} {精度} {距离} {时长} {时间} {链接} {图片} {行程号}`；渲染时做 JSON 转义；发送失败进入 `/data/data/com.cs55.monitor/files/outbox.json` 离线队列，指数退避重试（20s 起，最长 10 分钟）。
+- 设置页：高德 Key（必填）、和风 Key（可选）、企业微信 webhook（https）、News/Markdown 选择、模板编辑、自动行程开关（默认开）。
+- 权限：`INTERNET`、`ACCESS_FINE_LOCATION`、`ACCESS_COARSE_LOCATION`、`FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_LOCATION`、`POST_NOTIFICATIONS`；Android 10 首次点「启动推送」会弹定位授权。
 
 ---
 
@@ -307,8 +319,8 @@ adb logcat -s CS55_DEBUG
 - compileSdk：30
 - minSdk / targetSdk：**29 / 29**（Android 10）
 - applicationId：`com.cs55.monitor`
-- versionCode：6
-- versionName：1.5
+- versionCode：7
+- versionName：1.6
 - 无第三方依赖（无 AndroidX）
 
 ### 4.2 GitHub Actions 工作流
@@ -365,14 +377,14 @@ C8:A2:E9:BC:CF:59:7C:2F:B6:DC:66:BE:E2:93:FC:13:F2:FC:47:EC:77:BC:6B:2B:0D:52:C1
 
 ## 5. 已知问题与限制
 
-1. **RPM / 水温 / 涡轮压力**：0439 无 updateCode，UI 占位；不要伪造数据。
-2. **油量**：0439 无字段，UI 占位；可尝试 OBD PID `2F` 或原始 CAN。
-3. **油耗 99/101**：日志恒 0，当前系数 0.1 只是占位假设，未经实车校准。
-4. **电压**：BatteryManager 可能返回 5V/4.2V 而非 12V，需要实车确认。
-5. **方向盘角度**：module 0 code 41 是否由 RZ-ChAn04 上报尚未验证；直行 RAW 中心需实车确认（理论 80）。
-6. **`code 1037`**：MainServer 特征值，不是传感器数据，无需处理。
-7. **debug 版本注册了全部 214 个 code**：回调数量比正式版多，后续正式版应按需精简注册列表。
-8. **没有权限声明**：当前只依赖 system UID；如后续接 USB ODB，需要添加 USB host/蓝牙权限和相应代码。
+1. **转速 / 水温 / 涡轮压力 / 油量 / 电瓶电压**：0439 无 updateCode，v1.6 已从 UI 和 `Cs55Protocol` 中移除（不再有占位卡片/仪表），不要伪造数据。
+2. **油耗 99/101**：日志恒 0，当前系数 0.1 只是占位假设，未经实车校准。
+3. **方向盘角度**：module 0 code 41 是否由 RZ-ChAn04 上报尚未验证；直行 RAW 中心需实车确认（理论 80）。
+4. **`code 1037`**：MainServer 特征值，不是传感器数据，无需处理。
+5. **debug 版本注册了全部 214 个 code**：回调数量比正式版多，后续正式版应按需精简注册列表。
+6. **行程判定不是点火信号**：原 CarTripNotifier 用转速判定点火/熄火；本车没有转速，改为 GPS 速度阈值。停车 120s 才算到达，堵车/等红灯时间过长可能提前结束行程；只在服务运行时统计。
+7. **定位推送依赖联网与配置**：需要高德 Web 服务 Key（或和风 Key）和已在「推送设置」填好的企业微信 webhook；服务在后台运行时需要保持定位权限，部分系统可能要求关闭电池优化。
+8. **前台服务类型**：`LocationPushService` 声明 `foregroundServiceType="location"`，Android 10 用 `startForeground(id, notification, FOREGROUND_SERVICE_TYPE_LOCATION)`；如果车机 ROM 限制后台定位，服务启动会显示错误并自动停止。
 
 ---
 
@@ -384,16 +396,21 @@ C8:A2:E9:BC:CF:59:7C:2F:B6:DC:66:BE:E2:93:FC:13:F2:FC:47:EC:77:BC:6B:2B:0D:52:C1
    - 车门开关是否变化
    - 胎压/胎温是否有效
    - 行车里程是否为 `2.x km`
-   - 电压数值
    - 方向盘转动时角度是否变化（`RAW` 是否接近 80）
-4. 打开全量调试流，操作车门/灯光/挂挡/行驶
-5. 复制日志或：
+4. 定位推送：
+   - 点「推送设置」填高德 Key + 企业微信 webhook，保存
+   - 点「启动推送」并允许定位权限，等待 `tvLocAddress` 出现地址
+   - 点「立即推送」→ 企业微信收到「CS55 当前位置」卡片
+   - 行驶 ≥15km/h 保持 10s → 应收到「车辆出发」；停车 ≥120s → 应收到「车辆停车」
+5. 打开全量调试流，操作车门/灯光/挂挡/行驶
+6. 复制日志或：
 
 ```bash
 adb logcat -s CS55_DEBUG
 ```
 
-6. 如方向盘角度一直无 `[MAIN] code=41`，说明 MCU/协议盒未提供该数据。
+7. 如方向盘角度一直无 `[MAIN] code=41`，说明 MCU/协议盒未提供该数据。
+8. 定位推送调试日志：`adb logcat -s CS55_PUSH`。
 
 ---
 
@@ -422,7 +439,7 @@ adb logcat -s CS55_DEBUG
    - USB ELM327：`usb-serial-for-android` 或 Android USB Host + 串口
    - 蓝牙 ELM327：Bluetooth SPP（Android 10 可用）
    - 定时发送 `010C` / `0105` / `012F`，解析响应
-   - 驱动现有 UI：`U_RPM`、`U_WATER_TEMP`、`U_FUEL_LEVEL`、`GaugeView`
+   - 重新在 UI 中增加对应卡片/仪表（v1.6 已删除原占位）
 3. 注意：先确认车机 USB 口能 Host 模式；Android 10 权限/串口设备节点需要适配
 
 ### 7.2 原始 CAN 抓包
@@ -443,20 +460,13 @@ candump -L can0 > cs55_can.log
 - 也可以抓 RZ-ChAn04 线束 CAN，但可能只有车身 CAN，不一定含发动机数据
 - 拿到原始日志后可做 DBC 或回填 `Cs55Protocol` / 新模块
 
-### 7.3 现有 `-1` 槽位
+### 7.3 关于旧占位槽位
 
-`Cs55Protocol.java` 中：
+v1.6 已删除 `Cs55Protocol` 中的 `U_RPM` / `U_WATER_TEMP` / `U_TURBO_PRESSURE` / `U_FUEL_LEVEL`（均为 `-1` 占位）以及 `GaugeView`：
 
-```java
-public static final int U_RPM = -1;
-public static final int U_WATER_TEMP = -1;
-public static final int U_TURBO_PRESSURE = -1;
-public static final int U_FUEL_LEVEL = -1;
-```
-
-- 如果最终通过 CANBUS/MAIN 拿到数据码，把 `-1` 改成对应 code，并在 `CanbusClient` 注册该 code
+- 如果后续通过 CANBUS/MAIN 拿到数据码，直接新增 code 常量并在 `CanbusClient` 注册该 code
 - 如果通过 OBD 拿到数据，建议扩展 `Snapshot` 或新增 OBD 字段，避免和 CANBUS code 混用
-- `GaugeView` 已支持真实值 animate + 虚线占位态；接 OBD 后可直接调用 `setValue/setLive`
+- 重新加 UI 时再按真实数据设计卡片，不要再放读不到数据的占位
 
 ### 7.4 方向盘角度校准
 
@@ -474,7 +484,7 @@ public static final int U_FUEL_LEVEL = -1;
 - [x] 胎压/胎温 `102~109`
 - [x] 行车里程 `100` 按 ×0.1 km 显示
 - [x] 全量 `0~213` 调试流
-- [x] 电压（BatteryManager + sysfs）
+- [x] 电压占位（v1.6 已移除）
 - [x] 方向盘角度（MAIN module 0 code 41，待实车确认）
 - [ ] 电压是否为真实 12V 电瓶值
 - [ ] 方向盘角度直行 RAW 中心
