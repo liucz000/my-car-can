@@ -1,0 +1,506 @@
+# 长安 CS55 车机车辆信息监控（AI 交接说明）
+
+本文档面向后续接手调试的 AI / 开发者，说明项目目标、逆向结论、代码结构、构建签名方式、已知问题以及后续接入 OBD/CAN 的路线。
+
+---
+
+## 1. 项目目标与边界
+
+- 车型：19 款长安 CS55（车机协议菜单选择：18 款 CS55）
+- 协议盒：`RZ-ChAn04`
+- 车机系统：Android 10（API 29）
+- 应用类型：只读车辆信息展示，**不下发任何控制/写入指令**
+- 运行方式：使用 `android.uid.system` + 车机 platform 签名安装
+- 当前显示：
+  - 车门 / 前盖 / 后备箱
+  - 胎压 / 胎温 / 胎压报警
+  - 瞬时油耗 / 单程油耗（原始值目前为 0，见后文）
+  - 行车里程（已修复为 `raw / 10`，单位 km）
+  - 电瓶电压（Android BatteryManager / sysfs）
+  - 方向盘角度（MainServer module 0 code 41）
+  - 油量卡片（占位，协议未上报）
+  - 转速 / 水温 / 涡轮压力（占位，协议未上报）
+  - 全量 `updateCode` 调试流覆盖层
+
+### 重要安全约束
+
+1. **不要添加 `cmd()` / 写操作**，当前项目只读。
+2. 不要修改系统属性、不要向 CAN 总线发送帧。
+3. `sharedUserId=android.uid.system` 权限很高，新增功能必须保持最小范围。
+4. 公开仓库中的 `signing/` 是 7862 / 方易通公版 platform 测试密钥（见第 6 节），不是私有新密钥；不要把它替换成真正的私有密钥后提交。
+
+---
+
+## 2. 逆向分析结论（核心事实）
+
+分析对象：
+
+- `/workspace/.uploads/190000000_com.syu.ms.zip`（MainServer，包名 `com.syu.ms`）
+- `/workspace/.uploads/0b22395b-..._190000000_com.syu.canbus.apk`（`com.syu.canbus`）
+- 实车日志（1.txt，231 条事件，`canbusId=3932612`）
+
+### 2.1 车型与协议
+
+| 项目 | 值 |
+|---|---|
+| 实车 `DataCanbus.DATA[1000]` | `3932612` |
+| 对应常量 | `CAR_452_RZC_ChangAn_18CS55_H` |
+| 兼容另一 ID | `7406007` = `CAR_439_RZC_ChangAn_18CS55` |
+| 共用 Callback | `Callback_0439_RZC_Changan_CX70` |
+| 回调注册范围 | `0..213` + `1000` |
+| 原 UI 页面 | `RzcChanganCX70IndexAct` / `SetFunc` / `TireAct`（只有车门/设置/胎压，无油量/油耗页） |
+
+**结论：`7406007` 和 `3932612` 在 APK 中走同一套 `Callback_0439`，数据码和换算一致。**
+
+### 2.2 0439 数据码表（已确认/推断）
+
+| code | 含义 | 换算/说明 | 状态 |
+|---|---|---|---|
+| 0 | 发动机盖 | 0 关 / 非 0 开 | 已实现 |
+| 1~4 | 左前/右前/左后/右后门 | 0 关 / 非 0 开 | 已实现 |
+| 5 | 后备箱 | 0 关 / 非 0 开 | 已实现 |
+| 98 | `U_OPTIMAL_OIL_EXPEND` | 日志恒 0；推测驾驶模式/最优油耗，不是油量 | 未用 |
+| 99 | `U_CUR_OIL_EXPEND` | 日志恒 0；原 UI 无展示，单位未确认 | 已显示，待校准 |
+| 100 | `U_DRIVING_MILEAGE` | **原始值 × 0.1 km**，实车确认 27 → 2.7 km | 已修复 |
+| 101 | `U_CUR_TRIP_OIL_EXPEND` | 日志恒 0 | 已显示，待校准 |
+| 102~105 | 四轮胎压 | `255` 无效；`kPa = raw * 1.428 - 10` | 已实现 |
+| 106~109 | 四轮胎温 | `255` 无效；`℃ = raw - 40` | 已实现 |
+| 110~113 | 胎压报警位域 | bit3 高温、bit7 传感器故障、bit6 低电、bit5 丢失、bit4 快漏、低 3 位压力报警 | 已实现 |
+| 114~137 | 车辆舒适/锁车/灯光等设置 | 详见 `Cs55Protocol.debugLabel()` | 调试可看 |
+| 138~172 | 驾驶辅助/灯光/氛围灯/仪表设置 | 详见 `debugLabel()` | 调试可看 |
+| 173~213 | `U_D52_*` / `U_CARINF_D53_*` 原始位域/字节 | 日志中初始全为 0，实车运行期间也未见变化 | 仅调试 |
+| 1000 | `canbusId` | 实车 `3932612` | 已识别 |
+| 1037 | MainServer 下发的特征/ID | 日志值 `2031910`，不是车辆传感器数据 | 忽略 |
+
+### 2.3 日志中确认“没有”的数据
+
+实车日志覆盖了 0~213 全量 code，结论：
+
+- **没有**转速 updateCode
+- **没有**水温 updateCode
+- **没有**涡轮压力 updateCode
+- **没有**油量/剩余油量 updateCode
+- **没有**电瓶电压 updateCode
+- **没有**方向盘角度 updateCode（CANBUS 侧没有）
+- `99` / `101` 油耗值一直为 0
+- `98` 一直为 0
+- `173~213` 原始字段一直为 0
+- 唯一额外 code 是 `1037=[2031910]`
+
+因此不要再从 `Callback_0439_RZC_Changan_CX70` 里找转速/水温/涡轮/油量/电压；这些必须走 OBD、原始 CAN，或 MainServer 其他模块。
+
+### 2.4 电压数据来源
+
+0439 回调没有电压码。当前实现：
+
+1. 监听 `Intent.ACTION_BATTERY_CHANGED`
+2. 读取 `BatteryManager.EXTRA_VOLTAGE`（mV）
+3. 没有有效值时读取 sysfs：
+   - `/sys/class/power_supply/battery/voltage_now`
+   - `/sys/class/power_supply/battery/voltage_avg`
+   - `/sys/class/power_supply/battery/batt_vol`
+
+注意：这是 **Android 系统电池服务**，部分车机可能显示 5V/4.2V 模拟电压，而不是 12V 电瓶电压。需要在实车确认；如果不准，后续需要从 MCU/原车 CAN/OBD 获取。
+
+### 2.5 方向盘角度数据来源（MainServer module 0）
+
+这是从 `com.syu.ms` 逆向出的额外通道，不在 0439 回调内：
+
+- MainServer 模块映射：`a.g.p2(int)` 中 `module 0 -> u0.i`，`module 7 -> k0.gt`
+- `u0.d.y3(int raw)`：
+  - 写入 `u0.b.L2`（日志字符串 `DataMain.sSteerAngle`）
+  - 调用 `I3(41, raw)`，即 **module 0 updateCode = 41**
+- `u0.d.y3()` 由 `z.i` 处理 MCU 数据包 `case 100` 调用：
+  `u0.d.y3(bArr[i6+1] & 255)`
+- `i1.w` 中用它做轨迹角度映射，说明其中心/范围与 `persist.fyt.track_angle_max` 有关：
+  - 默认 `persist.fyt.track_angle_max = 40`
+  - 代码中 `f2882c = max * 4`，初始 `L2 = f2882c / 2 = max * 2 = 80`
+  - 换算：`角度 = (raw - max*2) / 2.0f`（度）
+  - 直行时预期 `RAW ≈ 80`，范围约 `0..160` 对应 `-40°..+40°`
+  - 该公式是**根据反编译推断**，需要实车验证：如果直行 RAW 不是 80，以实车 RAW 中心重新校准
+
+当前 `CanbusClient` 连接：
+
+- `toolkit.getRemoteModule(7)` → CANBUS，注册 0..213 + 1000
+- `toolkit.getRemoteModule(0)` → MAIN，注册 code 41
+
+调试覆盖层会显示 `[MAIN] code=41 (方向盘角度原始值)`。
+
+如果实车一直显示“等待 MAIN module code 41”，说明 RZ-ChAn04/MCU 没有把角度上报给 MainServer，需要 OBD/原始 CAN 补充。
+
+### 2.6 油量 / 油耗现状
+
+- 0439 协议无剩余油量字段，日志确认全量 code 中没有油量
+- UI 已预留 `U_FUEL_LEVEL = -1`，显示 `-- %` 和“0439 未上报油量 · 需 OBD/CAN”
+- 油耗 99/101：
+  - 原 `com.syu.canbus` 没有 18 款 CS55 的油耗 UI
+  - 当前按 `0.1 L/100km` 估算（`OIL_SCALE_L_PER_100KM = 0.1f`）
+  - 但日志中值恒为 0，所以没有实际校准依据
+- 后续接入 OBD PID `2F` 可尝试读油量；如果车不支持，需要原始 CAN 找油量报文
+
+---
+
+## 3. 代码结构与实现原理
+
+### 3.1 目录树
+
+```text
+Cs55Monitor/
+├── .github/workflows/build-release.yml   # GitHub Actions 构建+签名+artifact
+├── app/build.gradle                      # compileSdk 30, min/target 29, version 1.5(6)
+├── app/src/main/AndroidManifest.xml      # sharedUserId=android.uid.system
+├── app/src/main/java/com/cs55/monitor/
+│   ├── MainActivity.java                 # UI、电池接收、调试覆盖层、状态渲染
+│   ├── CanbusClient.java                 # 绑定 MainServer，module 7 + module 0 注册/回调/重连
+│   ├── Cs55Protocol.java                 # 0439 code 定义、换算、Snapshot、调试标签
+│   ├── DoorDiagramView.java              # 自绘车门/前盖/后备箱状态
+│   ├── TireDiagramView.java              # 自绘四轮胎压/胎温卡片
+│   ├── GaugeView.java                    # 自绘仪表（转速/水温/涡轮占位）
+│   └── CockpitBackgroundDrawable.java    # 深色 HUD 背景
+├── app/src/main/java/com/syu/ipc/        # 兼容 MainServer 的 AIDL 接口副本
+│   ├── IRemoteToolkit.java
+│   ├── IRemoteModule.java
+│   ├── IModuleCallback.java
+│   └── ModuleObject.java
+├── app/src/main/res/layout/activity_main.xml
+├── app/src/main/res/values/{colors,styles}.xml
+├── app/src/main/res/drawable/...
+├── signing/
+│   ├── platform.pk8                      # 公版 platform 私钥
+│   └── platform.x509.pem                 # 公版 platform 证书
+└── README.md
+```
+
+### 3.2 AIDL 兼容层
+
+原 APK 中 `com.syu.ipc` 的接口被复制到本项目同名 package 下，保证 Binder 事务码一致：
+
+- `IRemoteToolkit.getRemoteModule(int)`
+- `IRemoteModule.register(IModuleCallback, int code, int flag)`
+- `IRemoteModule.unregister(IModuleCallback, int code)`
+- `IModuleCallback.update(int updateCode, int[] ints, float[] flts, String[] strs)`
+
+客户端绑定：
+
+```java
+Intent intent = new Intent("com.syu.ms.toolkit");
+intent.setComponent(new ComponentName("com.syu.ms", "app.ToolkitService"));
+appContext.bindService(intent, connection, Context.BIND_AUTO_CREATE);
+```
+
+### 3.3 CanbusClient 逻辑
+
+- 启动时 `start()`：
+  - 重置状态（`canbusId=-1`、`data[]`、`seen[]`、调试序号、方向盘原始值）
+  - 绑定 `ToolkitService`
+- `onServiceConnected`：
+  1. `getRemoteModule(7)`，注册 `REGISTER_CODES = [0..213, 1000]`
+  2. `getRemoteModule(0)`，注册 `MAIN_CODE_STEERING = 41`
+  3. 失败则重试（延迟 1500ms）
+- CANBUS 回调：
+  - 每次回调构造 `DebugEvent`，记录时间、序号、来源 `CAN`、code、原始 `ints/flts/strs`
+  - 更新 `data[code]`、`seen[code]`、`canbusId`、`lastCode`
+  - 构造不可变 `Snapshot`（数组 clone），切回主线程通知 listener
+  - 同时 `Log.d("CS55_DEBUG", event.formatLine())`
+- MAIN 回调：
+  - 只处理 code 41；记录 `steeringRaw`、`steeringSeen`、`steeringUpdateMs`
+  - 同样生成 `DebugEvent`（来源 `MAIN`）和 `Snapshot`
+- `stop()`：
+  - 取消重试
+  - 注销 214 个 CANBUS code 和 MAIN code 41
+  - `unbindService`
+- 线程：
+  - Binder 回调在 Binder 线程 → `synchronized(lock)` 更新状态
+  - `mainHandler.post` 到主线程通知 UI
+  - `started` / `bound` 为 `volatile`
+
+### 3.4 Snapshot 设计
+
+`Cs55Protocol.Snapshot` 持有：
+
+- `canbusId`
+- `values[214]`、`seen[214]`
+- `lastCode`、`lastUpdateMs`
+- `steeringRaw`、`steeringSeen`、`steeringUpdateMs`
+
+UI 每次收到 Snapshot 全量重绘文本/自定义 View；数据量很小，不会造成性能问题。
+
+### 3.5 里程修复逻辑
+
+`Cs55Protocol.mileageValueText()`：
+
+```java
+return String.format(Locale.US, "%.1f", raw / 10.0f);
+```
+
+日志验证：
+
+```text
+#101 code=100 ints=[25]  -> 2.5 km
+#217 code=100 ints=[26]  -> 2.6 km
+#218 code=100 ints=[27]  -> 2.7 km
+#219 code=100 ints=[28]  -> 2.8 km
+```
+
+### 3.6 调试模式
+
+- `CanbusClient` 固定注册全量 `0..213` + `1000`（不是可切换；当前整个版本就是调试版）
+- `MainActivity` 的覆盖层：
+  - `btnOpenDebug` 显示 `debugOverlay`
+  - 统计：事件总数、不同 code 集合（`TreeSet<Integer>`）、保留条数、`canbusId`
+  - 每个 code 用 `Cs55Protocol.debugLabel(code)` 显示中文标签
+  - `ListView` 最多保留 `MAX_DEBUG_LINES = 1000` 条
+  - 按钮：复制日志、清空、返回
+- logcat 过滤：
+
+```bash
+adb logcat -s CS55_DEBUG
+```
+
+日志行格式：
+
+```text
+08:03:47.233  #101  [CAN]  code=100 (行车里程 (raw×0.1km))  ints=[25]
+08:xx:xx.xxx  #x    [MAIN] code=41 (方向盘角度原始值)  ints=[80]
+```
+
+### 3.7 UI 结构
+
+`activity_main.xml` 从上到下：
+
+1. 顶部状态：连接状态胶囊、canbusId
+2. `01 / 车身 DOORS`：`DoorDiagramView`
+3. `02 / 胎压 TPMS`：`TireDiagramView`
+4. `03 / 车辆状态 VEHICLE`：三卡片
+   - 电瓶电压 `tvVoltage` / `tvVoltageRaw`
+   - 方向盘角度 `tvSteeringAngle` / `tvSteeringRaw`
+   - 油量 `tvFuelLevel` / `tvFuelLevelRaw`（当前占位）
+5. `04 / 能耗 ECONOMY`
+   - 瞬时油耗 `tvOilCurrent` / `tvOilCurrentRaw`
+   - 单程油耗 `tvOilTrip`
+   - 行车里程 `tvMileage`
+6. `05 / 发动机 ENGINE`
+   - 三个 `GaugeView`：转速、水温、涡轮压力（均占位）
+7. `STREAM / 调试` + 打开全量调试流按钮
+8. `debugOverlay` 全屏覆盖层
+
+### 3.8 电池接收器
+
+`MainActivity.onStart()`：
+
+- `registerReceiver(batteryReceiver, ACTION_BATTERY_CHANGED)`
+- 用 `registerReceiver(null, filter)` 获取 sticky intent
+- 解析 `BatteryManager.EXTRA_VOLTAGE`（mV）
+- 失败则 `readSysfsVoltageMv()`
+
+`onStop()` 注销 receiver，避免泄漏。
+
+---
+
+## 4. 构建与签名
+
+### 4.1 本地/CI 参数
+
+- Gradle：7.5
+- Android Gradle Plugin：7.4.2
+- JDK：17（CI 中用 17；AGP 7.4.2 可运行）
+- compileSdk：30
+- minSdk / targetSdk：**29 / 29**（Android 10）
+- applicationId：`com.cs55.monitor`
+- versionCode：6
+- versionName：1.5
+- 无第三方依赖（无 AndroidX）
+
+### 4.2 GitHub Actions 工作流
+
+文件：`.github/workflows/build-release.yml`
+
+流程：
+
+1. `actions/checkout@v4`
+2. `actions/setup-java@v4`，Temurin JDK 17
+3. `gradle/actions/setup-gradle@v4`，Gradle 7.5
+4. 安装 Android SDK `platforms;android-30`、`build-tools;30.0.3`
+   - 注意：`ANDROID_HOME=/usr/local/lib/android/sdk`
+   - `sdkmanager` 需要 JDK 17，否则报 `JAVA_HOME is set to an invalid directory` / 版本检查失败
+5. `gradle :app:assembleRelease --no-daemon --stacktrace`
+   - 生成 `app/build/outputs/apk/release/app-release-unsigned.apk`
+6. `zipalign -f -p 4` 对齐
+7. `apksigner sign --key signing/platform.pk8 --cert signing/platform.x509.pem ...`
+8. `apksigner verify --verbose --print-certs`
+9. `actions/upload-artifact@v4` 上传 `cs55-monitor-release-apk`
+
+`app/build.gradle` 中关闭了 release lint：
+
+```groovy
+lintOptions {
+    checkReleaseBuilds false
+    abortOnError false
+}
+```
+
+原因：targetSdk 28/29 会在 `lintVitalRelease` 报 `ExpiredTargetSdkVersion`，本项目是车机侧载，不面向 Play。
+
+### 4.3 签名密钥说明
+
+- 密钥来自用户上传的 `7862签名.zip`，是 7862/方易通公版 platform 密钥（等同 AOSP testkey 体系）
+- 证书 SHA-256：
+
+```text
+C8:A2:E9:BC:CF:59:7C:2F:B6:DC:66:BE:E2:93:FC:13:F2:FC:47:EC:77:BC:6B:2B:0D:52:C1:1F:51:19:2A:B8
+```
+
+- 当前 GitHub token 没有 `secrets: write` 权限（`gh secret list` 403），所以密钥文件直接放在 `signing/` 中
+- 后续如果 token 有权限，建议迁移到 Actions Secrets：
+  - `PLATFORM_PK8_BASE64`
+  - `PLATFORM_X509_PEM_BASE64`
+  - 然后删除仓库中的 `signing/` 目录并修改 workflow
+- 安装要求：
+  - APK 含 `sharedUserId=android.uid.system`
+  - 必须与车机 ROM 的 platform 签名一致
+  - 不一致会报 `INSTALL_FAILED_SHARED_USER_INCOMPATIBLE`
+  - 部分 ROM 需要推到 `/system/priv-app/` 并重启
+
+---
+
+## 5. 已知问题与限制
+
+1. **RPM / 水温 / 涡轮压力**：0439 无 updateCode，UI 占位；不要伪造数据。
+2. **油量**：0439 无字段，UI 占位；可尝试 OBD PID `2F` 或原始 CAN。
+3. **油耗 99/101**：日志恒 0，当前系数 0.1 只是占位假设，未经实车校准。
+4. **电压**：BatteryManager 可能返回 5V/4.2V 而非 12V，需要实车确认。
+5. **方向盘角度**：module 0 code 41 是否由 RZ-ChAn04 上报尚未验证；直行 RAW 中心需实车确认（理论 80）。
+6. **`code 1037`**：MainServer 特征值，不是传感器数据，无需处理。
+7. **debug 版本注册了全部 214 个 code**：回调数量比正式版多，后续正式版应按需精简注册列表。
+8. **没有权限声明**：当前只依赖 system UID；如后续接 USB ODB，需要添加 USB host/蓝牙权限和相应代码。
+
+---
+
+## 6. 实车验证步骤
+
+1. 安装 `dist` / Actions artifact 的 APK
+2. 打开应用，确认顶部 `canbusId` 显示 `3932612` 或 `7406007`
+3. 查看：
+   - 车门开关是否变化
+   - 胎压/胎温是否有效
+   - 行车里程是否为 `2.x km`
+   - 电压数值
+   - 方向盘转动时角度是否变化（`RAW` 是否接近 80）
+4. 打开全量调试流，操作车门/灯光/挂挡/行驶
+5. 复制日志或：
+
+```bash
+adb logcat -s CS55_DEBUG
+```
+
+6. 如方向盘角度一直无 `[MAIN] code=41`，说明 MCU/协议盒未提供该数据。
+
+---
+
+## 7. 后续接入 OBD / 原始 CAN 的路线
+
+### 7.1 OBD-II（优先推荐）
+
+目标：读取转速、水温、油量；减少对协议盒的依赖。
+
+标准 OBD Mode 01：
+
+| 数据 | PID | 请求 | 换算 |
+|---|---|---|---|
+| 转速 | `0C` | `010C` | `((A*256)+B)/4` rpm |
+| 水温 | `05` | `0105` | `A - 40` ℃ |
+| 车速 | `0D` | `010D` | `A` km/h |
+| 油量（若支持） | `2F` | `012F` | `A * 100 / 255` % |
+| 进气歧管压力 | `0B` | `010B` | `A` kPa |
+| 大气压 | `33` | `0133` | `A` kPa |
+| 涡轮压力估算 | `0B - 33` | | 近似值 |
+
+实施建议：
+
+1. 先用 ELM327（USB/蓝牙）连车验证 `010C`、`0105`、`012F` 是否返回数据
+2. 在 APK 中增加 OBD 模块：
+   - USB ELM327：`usb-serial-for-android` 或 Android USB Host + 串口
+   - 蓝牙 ELM327：Bluetooth SPP（Android 10 可用）
+   - 定时发送 `010C` / `0105` / `012F`，解析响应
+   - 驱动现有 UI：`U_RPM`、`U_WATER_TEMP`、`U_FUEL_LEVEL`、`GaugeView`
+3. 注意：先确认车机 USB 口能 Host 模式；Android 10 权限/串口设备节点需要适配
+
+### 7.2 原始 CAN 抓包
+
+如果 OBD PID 不支持或需要厂家私有数据：
+
+- OBD 口：6 CAN-H、14 CAN-L、4/5 GND、16 +12V；通常 500 kbps
+- 工具：CANable / PCAN / MCP2515 + SN65HVD230
+- **只听模式**，不允许主动发帧：
+
+```bash
+sudo ip link set can0 type can bitrate 500000 listen-only on
+sudo ip link set can0 up
+candump -L can0 > cs55_can.log
+```
+
+- 对比怠速/踩油门/暖机时变化的 CAN ID 和字节，反推转速、水温、油量
+- 也可以抓 RZ-ChAn04 线束 CAN，但可能只有车身 CAN，不一定含发动机数据
+- 拿到原始日志后可做 DBC 或回填 `Cs55Protocol` / 新模块
+
+### 7.3 现有 `-1` 槽位
+
+`Cs55Protocol.java` 中：
+
+```java
+public static final int U_RPM = -1;
+public static final int U_WATER_TEMP = -1;
+public static final int U_TURBO_PRESSURE = -1;
+public static final int U_FUEL_LEVEL = -1;
+```
+
+- 如果最终通过 CANBUS/MAIN 拿到数据码，把 `-1` 改成对应 code，并在 `CanbusClient` 注册该 code
+- 如果通过 OBD 拿到数据，建议扩展 `Snapshot` 或新增 OBD 字段，避免和 CANBUS code 混用
+- `GaugeView` 已支持真实值 animate + 虚线占位态；接 OBD 后可直接调用 `setValue/setLive`
+
+### 7.4 方向盘角度校准
+
+- 当前：module 0 code 41，公式 `(raw - max*2)/2`，`max` 反射读取 `persist.fyt.track_angle_max`（默认 40）
+- 实车如果 `RAW` 直行不是 80，按实际值调整中心：
+  - 例如直行 RAW=128，说明中心不是 `max*2`
+  - 需记录左打死/右打死 RAW 范围，再改 `steeringDegrees()` 和 `steeringRawText()`
+
+---
+
+## 8. 交接检查清单
+
+- [x] `canbusId=3932612` 验证
+- [x] 车门 `0~5`
+- [x] 胎压/胎温 `102~109`
+- [x] 行车里程 `100` 按 ×0.1 km 显示
+- [x] 全量 `0~213` 调试流
+- [x] 电压（BatteryManager + sysfs）
+- [x] 方向盘角度（MAIN module 0 code 41，待实车确认）
+- [ ] 电压是否为真实 12V 电瓶值
+- [ ] 方向盘角度直行 RAW 中心
+- [ ] 油量（需 OBD PID 2F / 原始 CAN）
+- [ ] 转速 / 水温（需 OBD PID 0C / 05 或原始 CAN）
+- [ ] 涡轮压力（需 OBD MAP-大气压估算或原始 CAN）
+- [ ] 油耗 99/101 单位校准
+
+---
+
+## 9. 参考反编译类
+
+后续 AI 在本地重新分析原 APK 时可重点看：
+
+- `com.syu.canbus`：
+  - `Callback_0439_RZC_Changan_CX70`（0439 全部字段）
+  - `DataCanbus` / `ConnectionCanbus`（module 7）
+  - `RzcChanganCX70IndexAct` / `RzcChanganCX70SetFunc` / `RzcChanganCX70TireAct`
+- `com.syu.ms`：
+  - `app.ToolkitService`
+  - `a.g`（module ID 映射：0=Main, 7=Canbus, 10=Steer）
+  - `k0.gt`（Canbus-TRAN）
+  - `u0.d`（MainServer module 0；`I3(41, ...)` 方向盘角度）
+  - `u0.b`（`L2` = `DataMain.sSteerAngle`）
+  - `z.i`（MCU 数据包解析；`case 100 -> u0.d.y3()`）
+  - `i1.w`（方向盘角度到 0..255 的映射，`persist.fyt.track_angle_max`）
+  - `k0.qj`（Outlander 等其它协议的 `driving_fuel` 广播，**不适用于本车**）
+
+> 注：当前仓库只包含应用源码和文档，不包含反编译 APK 及其产物；上述路径是分析时的参考位置，重新调试时可直接在对应 APK 中搜索同名类。
