@@ -6,4 +6,4 @@ workers_dev = true
 [[d1_databases]]
 binding = "DB"
 database_name = "cs55_trips"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_id = "669a6f18-b204-4be1-86c0-1c122e141d49"
