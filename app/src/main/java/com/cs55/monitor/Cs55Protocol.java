@@ -50,21 +50,6 @@ public final class Cs55Protocol {
     public static final int U_TIRE_ALARM_RL = 112;
     public static final int U_TIRE_ALARM_RR = 113;
 
-    /*
-     * 以下三项在 Callback_0439_RZC_Changan_CX70 中没有定义，原车机 UI 也没有读取入口：
-     *   - 转速
-     *   - 水温
-     *   - 涡轮压力
-     * 先以 -1 表示“协议未提供”。如果后续通过原车 CAN/OBD 或新协议确认了 updateCode，
-     * 直接把对应值改成真实 code，并在 REGISTER_CODES 中加入该 code，UI 会自动显示。
-     */
-    public static final int U_RPM = -1;
-    public static final int U_WATER_TEMP = -1;
-    public static final int U_TURBO_PRESSURE = -1;
-    // 油量：0439 回调与日志都没有油量/剩余油量数据码，先保留可配置槽位。
-    // 后续通过 OBD PID 2F 或原始 CAN 拿到数据后，把这里改成对应 code 即可点亮。
-    public static final int U_FUEL_LEVEL = -1;
-
     // 0439 协议的原 UI 未展示 99/101 的油耗换算，这里暂按 0.1 L/100km 估算。
     // 实车与仪表对比后：若原始值已是 L/100km，把系数改为 1.0f。
     public static final float OIL_SCALE_L_PER_100KM = 0.1f;
@@ -217,14 +202,6 @@ public final class Cs55Protocol {
         return label + ": " + pressure + "   " + temp + alarm;
     }
 
-    public static String formatOil(boolean seen, int raw) {
-        if (!seen) {
-            return "--";
-        }
-        float value = raw * OIL_SCALE_L_PER_100KM;
-        return String.format(Locale.US, "%.1f L/100km（原始值 %d，待实车校准）", value, raw);
-    }
-
     public static String oilValueText(boolean seen, int raw) {
         if (!seen) {
             return "--";
@@ -237,14 +214,6 @@ public final class Cs55Protocol {
             return "等待数据";
         }
         return String.format(Locale.US, "RAW %d · 待实车校准", raw);
-    }
-
-    public static String formatMileage(boolean seen, int raw) {
-        if (!seen) {
-            return "--";
-        }
-        // 实车确认：code 100 原始值单位为 0.1 km，27 -> 2.7 km。
-        return String.format(Locale.US, "%.1f km", raw / 10.0f);
     }
 
     public static String mileageValueText(boolean seen, int raw) {
@@ -292,33 +261,6 @@ public final class Cs55Protocol {
         } catch (Throwable ignored) {
         }
         return 40;
-    }
-
-    public static String fuelLevelValueText(Snapshot s) {
-        if (U_FUEL_LEVEL < 0 || !s.seen(U_FUEL_LEVEL)) {
-            return "--";
-        }
-        return String.valueOf(s.value(U_FUEL_LEVEL));
-    }
-
-    public static String fuelLevelRawText(Snapshot s) {
-        if (U_FUEL_LEVEL < 0) {
-            return "0439 未上报油量 · 需 OBD/CAN";
-        }
-        if (!s.seen(U_FUEL_LEVEL)) {
-            return "等待油量数据";
-        }
-        return "RAW " + s.value(U_FUEL_LEVEL) + " · 待实车校准";
-    }
-
-    public static String formatUnsupported(Snapshot s, int code, String unit) {
-        if (code < 0) {
-            return "—（0439 协议未提供此数据码）";
-        }
-        if (!s.seen(code)) {
-            return "--";
-        }
-        return s.value(code) + " " + unit;
     }
 
     public static final class Snapshot {
