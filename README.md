@@ -19,6 +19,10 @@
   - 定位推送：当前位置地址 + 企业微信机器人卡片（移植自 CarTripNotifier）
   - 全量 `updateCode` 调试流覆盖层
 
+> **v1.8.1 变更**
+> - `TripConfig` 内置默认云端行程配置：Worker 地址默认 `https://trips.lcz.dpdns.org`，设备 Token 默认使用已部署 Worker 的 `TRIP_TOKEN`（常量 `DEFAULT_WORKER_URL` / `DEFAULT_TOKEN`）。未在设置页填写或留空时自动使用默认值，安装后仅需授予「始终允许」定位即可自动记录并上传；设置页中仍可修改覆盖。
+> - 版本 1.8.1(10)。
+
 > **v1.8 变更**
 > - 新增行程记录与轨迹云端同步：`com.cs55.monitor.trip`（`TripService` / `TripStore` / `TripUploader` / `PolylineCodec` / `TripConfig` / `TripState` / `BootReceiver`）。独立于企业微信推送，按 GPS 速度自动判定行程，每约 5s 或 ≥20m 采一点写本地 SQLite（`trips.db`），每 30s 及行程结束时上传到 Cloudflare Worker（`worker/`，Workers + D1），轨迹以 GCJ-02 的 Google Encoded Polyline 存储，供 4G-Car 手机 App 拉取列表与轨迹。
 > - 后台开机自启：新增 `BOOT_COMPLETED` / `MY_PACKAGE_REPLACED` / `QUICKBOOT_POWERON` 接收器 `BootReceiver`，开机后自动拉起 `TripService` 前台服务（`foregroundServiceType=location`，低优先级常驻通知）；设置页新增「云端行程轨迹」配置（Worker 地址、设备 Token、开机自动记录开关），App 打开时也会自动请求「始终允许」定位权限并兜底启动服务。
@@ -337,7 +341,7 @@ adb logcat -s CS55_DEBUG
 - **上传**：行程有变化（新点 / 收尾 / 补起终点地址）就把 `trips.synced` 置 0；每 30s 和行程结束时按 `start_ts ASC` 取最多 5 条待同步行程，转 GCJ-02 → `PolylineCodec` 编码 → `POST {workerUrl}/api/trips`（`Authorization: Bearer {token}`，10s/15s 超时）；成功 markSynced，失败保留待下次重试。未配置 Worker 地址/Token 时只本地记录。
 - **地址**：行程开始/结束时复用 `AddressResolver`（高德为主、和风兜底，配置在 `cs55_push` 里；未配 Key 则地址留空）。
 - **开机自启**：`BootReceiver` 监听 `BOOT_COMPLETED`、`MY_PACKAGE_REPLACED`、`QUICKBOOT_POWERON`，若 `TripConfig.isAutoRecord()` 为真则 `startForegroundService(TripService)`；`MainActivity.onStart` 也会兜底启动，并在首次运行时请求「始终允许」定位（`ACCESS_FINE_LOCATION` + `ACCESS_BACKGROUND_LOCATION`）。开关关闭时设置页保存会停掉服务。
-- **设置项**：`PushSettingsActivity` 顶部「云端行程轨迹 · Cloudflare Workers」卡片：Worker 地址、设备 Token、开机后台自动记录（保存即生效）。
+- **设置项**：`PushSettingsActivity` 顶部「云端行程轨迹 · Cloudflare Workers」卡片：Worker 地址、设备 Token、开机后台自动记录（保存即生效）。v1.8.1 起默认 Worker 地址 `https://trips.lcz.dpdns.org`、默认 Token 已内置在 `TripConfig.DEFAULT_WORKER_URL` / `DEFAULT_TOKEN`，不填也能直接上传。
 - **Worker 接口**（详见 `worker/README.md`）：`GET /api/health`；`POST /api/trips`（upsert）；`GET /api/trips?limit=&before=&device=`（列表不含 polyline）；`GET /api/trips/:id`（含 polyline）；`DELETE /api/trips/:id`。D1 表 `trips`（`worker/schema.sql`）。
 
 ---
@@ -352,8 +356,8 @@ adb logcat -s CS55_DEBUG
 - compileSdk：30
 - minSdk / targetSdk：**29 / 29**（Android 10）
 - applicationId：`com.cs55.monitor`
-- versionCode：7
-- versionName：1.8
+- versionCode：10
+- versionName：1.8.1
 - 无第三方依赖（无 AndroidX）
 
 ### 4.2 GitHub Actions 工作流
@@ -519,7 +523,8 @@ v1.6 已删除 `Cs55Protocol` 中的 `U_RPM` / `U_WATER_TEMP` / `U_TURBO_PRESSUR
 - [x] 全量 `0~213` 调试流
 - [x] 电压占位（v1.6 已移除）
 - [x] v1.7 Bento UI / CS55 俯视车模（待在车机验证不同屏幕密度下的显示效果）
-- [x] v1.8 行程记录 + Cloudflare Worker 同步代码完成（待部署 Worker、车机实车验证行程判定与上传）
+- [x] v1.8 行程记录 + Cloudflare Worker 同步代码完成（Worker 已部署至 `https://trips.lcz.dpdns.org`；v1.8.1 已内置默认地址与 Token）
+- [ ] 车机实车验证行程判定与上传
 - [ ] 车机实车：开机广播是否正常拉起 TripService（部分定制 ROM 需在车机设置里允许自启）
 - [ ] 车机实车：Android 10 后台定位权限授予后，熄屏/后台能否持续收到 GPS 点
 - [x] 方向盘角度（MAIN module 0 code 41，待实车确认）
