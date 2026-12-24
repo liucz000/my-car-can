@@ -11,14 +11,20 @@
 - 车机系统：Android 10（API 29）
 - 应用类型：只读车辆信息展示，**不下发任何控制/写入指令**
 - 运行方式：使用 `android.uid.system` + 车机 platform 签名安装
-- 当前显示（v1.6）：
-  - 车门 / 前盖 / 后备箱
-  - 胎压 / 胎温 / 胎压报警
+- 当前显示（v1.7）：
+  - 2019 款长安 CS55 俯视车模：车门 / 前舱盖 / 后备箱状态与四轮胎压 / 胎温直接标注在车模对应位置
   - 瞬时油耗 / 单程油耗（原始值目前为 0，见后文）
   - 行车里程（已修复为 `raw / 10`，单位 km）
   - 方向盘角度（MainServer module 0 code 41）
   - 定位推送：当前位置地址 + 企业微信机器人卡片（移植自 CarTripNotifier）
   - 全量 `updateCode` 调试流覆盖层
+
+> **v1.7 变更**
+> - 主界面改为横屏两列 Bento 深色卡片布局（`screenOrientation=sensorLandscape`），删除顶部标题栏与连接状态胶囊，连接状态移入底部调试横条。
+> - 新增 `CarStatusView`：基于 `res/drawable-nodpi/car_cs55.webp`（2019 款 CS55 俯视车模）自绘，6 个车门状态胶囊贴在对应位置、4 个胎压块（胎压 bar + 胎温 + 报警）放在四轮角落并用引线连到车轮。
+> - 新增 `SteeringGaugeView`：大号角度值 + 随角度旋转的方向盘图标 + 滑轨 + 原始值脚注（`READ RAW · 中心 · 上限`）。
+> - 能耗卡改为「瞬时油耗 / 单程油耗 / 行车里程」紧凑三栏；定位推送卡单行摘要 + 坐标行 + 4 个操作按钮；底部调试条只保留摘要与「打开全量 updateCode →」入口，全屏调试覆盖层保留。
+> - 删除 `DoorDiagramView`、`TireDiagramView`、`CockpitBackgroundDrawable`；统一 `colors.xml` / `styles.xml` 为新调色板与卡片样式；版本 1.7(8)。
 
 > **v1.6 变更**
 > - 移除读不到数据的占位功能：电瓶电压、油量、转速 / 水温 / 涡轮压力（含 `GaugeView`、`Cs55Protocol` 中 `-1` 槽位与 BatteryManager 接收器）。
@@ -150,16 +156,15 @@
 ```text
 Cs55Monitor/
 ├── .github/workflows/build-release.yml   # GitHub Actions 构建+签名+artifact
-├── app/build.gradle                      # compileSdk 30, min/target 29, version 1.6(7)
+├── app/build.gradle                      # compileSdk 30, min/target 29, version 1.7(8)
 ├── app/src/main/AndroidManifest.xml      # sharedUserId=android.uid.system + 定位/前台服务权限
 ├── app/src/main/java/com/cs55/monitor/
 │   ├── MainActivity.java                 # UI、定位推送面板、调试覆盖层、状态渲染
 │   ├── PushSettingsActivity.java         # 定位推送设置页（Key / webhook / 模板 / 自动行程）
 │   ├── CanbusClient.java                 # 绑定 MainServer，module 7 + module 0 注册/回调/重连
 │   ├── Cs55Protocol.java                 # 0439 code 定义、换算、Snapshot、调试标签
-│   ├── DoorDiagramView.java              # 自绘车门/前盖/后备箱状态
-│   ├── TireDiagramView.java              # 自绘四轮胎压/胎温卡片
-│   ├── CockpitBackgroundDrawable.java    # 深色 HUD 背景
+│   ├── CarStatusView.java                # 自绘 CS55 俯视车模 + 车门状态 + 四轮胎压/胎温
+│   ├── SteeringGaugeView.java            # 自绘方向盘角度表盘（旋转方向盘 + 滑轨）
 │   └── push/                             # 定位推送模块（Java 移植自 CarTripNotifier）
 │       ├── PushConfig.java               # SharedPreferences：高德/和风 Key、webhook、模板、开关
 │       ├── LocationFix.java / AddressInfo.java / LiveState.java
@@ -180,7 +185,8 @@ Cs55Monitor/
 ├── app/src/main/res/layout/activity_main.xml
 ├── app/src/main/res/layout/activity_push_settings.xml
 ├── app/src/main/res/values/{colors,styles}.xml
-├── app/src/main/res/drawable/...
+├── app/src/main/res/drawable/...         # 卡片/按钮/徽章等新样式 drawable
+├── app/src/main/res/drawable-nodpi/car_cs55.webp  # 2019 CS55 俯视车模（透明底）
 ├── signing/
 │   ├── platform.pk8                      # 公版 platform 私钥
 │   └── platform.x509.pem                 # 公版 platform 证书
@@ -280,23 +286,21 @@ adb logcat -s CS55_DEBUG
 08:xx:xx.xxx  #x    [MAIN] code=41 (方向盘角度原始值)  ints=[80]
 ```
 
-### 3.7 UI 结构
+### 3.7 UI 结构（v1.7 Bento 布局）
 
-`activity_main.xml` 从上到下：
+`activity_main.xml` 为横屏两列布局（根 `FrameLayout` 背景 `@color/bg_cockpit`，无顶部标题栏）：
 
-1. 顶部状态：连接状态胶囊、canbusId
-2. `01 / 车身 DOORS`：`DoorDiagramView`
-3. `02 / 胎压 TPMS`：`TireDiagramView`
-4. `03 / 转向 STEERING`：方向盘角度 `tvSteeringAngle` / `tvSteeringRaw`（唯一能读到的车辆状态量）
-5. `04 / 能耗 ECONOMY`
-   - 瞬时油耗 `tvOilCurrent` / `tvOilCurrentRaw`
-   - 单程油耗 `tvOilTrip`
-   - 行车里程 `tvMileage`
-6. `05 / 定位推送 LOCATION`
-   - 地址 `tvLocAddress` / 详情 `tvLocDetail` / 坐标 `tvLocCoords` / 状态 `tvLocStatus`
-   - 按钮：`btnLocStart` 启动推送、`btnLocStop` 停止推送、`btnLocPush` 立即推送、`btnLocSettings` 推送设置
-7. `STREAM / 调试` + 打开全量调试流按钮
-8. `debugOverlay` 全屏覆盖层
+1. 左列 `01 / 车身 · 胎压 BODY / TPMS`（`panelCar`）
+   - 标题行：`tvDoorBadge`（N 门关闭 / N 门打开 / 等待数据）、`tvTireBadge`（胎压正常 / 胎压异常 / 胎压 --）
+   - `CarStatusView` `carStatus`：CS55 俯视车模，6 个门胶囊（前舱盖 / 左前门 / 右前门 / 左后门 / 右后门 / 后备箱，关闭绿 / 打开红 / 未收到灰），4 个胎压块（左前 FL、右前 FR、左后 RL、右后 RR；`%.2f bar` + 胎温 + 胎压比例条；报警变红）
+2. 右列上半并排：
+   - `02 / 转向 STEERING`：`SteeringGaugeView` `steerGauge`（角度值、旋转方向盘、滑轨、脚注 `RAW · 中心 · 上限`）
+   - `03 / 能耗 ECONOMY`：`tvOilCurrent`（瞬时油耗 L/100km）、`tvOilTrip`（单程油耗）、`tvMileage`（行车里程 km）
+3. 右列 `04 / 定位推送 LOCATION`（`panelLocation`）
+   - `tvLocAddress` / `tvLocDetail` / `tvLocStatus`（单行摘要）/ `tvLocCoords` / `tvLocBadge`
+   - 按钮：`btnLocStart` 启动推送、`btnLocPush` 立即推送、`btnLocSettings` 设置、`btnLocStop` 停止
+4. 底部调试横条（`panelDebug`）：`tvStatus` 连接状态（● 绿/琥珀/红）、`tvDebugStrip`（事件 / code / 保留条数）、`btnOpenDebug`「打开全量 updateCode →」
+5. `debugOverlay` 全屏覆盖层（`tvDebugSummary` / `tvDebugCodes` / `lvDebug` / `btnCopyDebug` / `btnClearDebug` / `btnCloseDebug`）
 
 ### 3.8 定位推送模块
 
@@ -320,7 +324,7 @@ adb logcat -s CS55_DEBUG
 - minSdk / targetSdk：**29 / 29**（Android 10）
 - applicationId：`com.cs55.monitor`
 - versionCode：7
-- versionName：1.6
+- versionName：1.7
 - 无第三方依赖（无 AndroidX）
 
 ### 4.2 GitHub Actions 工作流
@@ -485,6 +489,7 @@ v1.6 已删除 `Cs55Protocol` 中的 `U_RPM` / `U_WATER_TEMP` / `U_TURBO_PRESSUR
 - [x] 行车里程 `100` 按 ×0.1 km 显示
 - [x] 全量 `0~213` 调试流
 - [x] 电压占位（v1.6 已移除）
+- [x] v1.7 Bento UI / CS55 俯视车模（待在车机验证不同屏幕密度下的显示效果）
 - [x] 方向盘角度（MAIN module 0 code 41，待实车确认）
 - [ ] 电压是否为真实 12V 电瓶值
 - [ ] 方向盘角度直行 RAW 中心

@@ -14,7 +14,6 @@ import android.os.Looper;
 import android.view.View;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.ArrayAdapter;
-import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -25,7 +24,6 @@ import com.cs55.monitor.push.LocationFix;
 import com.cs55.monitor.push.LocationPushService;
 
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.Locale;
 import java.util.TreeSet;
 
@@ -33,22 +31,26 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
     private static final int MAX_DEBUG_LINES = 1000;
     private static final int REQ_LOCATION = 2001;
 
+    private static final int COLOR_GREEN = 0xFF6FE3B4;
+    private static final int COLOR_AMBER = 0xFFFFB454;
+    private static final int COLOR_RED = 0xFFFF7A70;
+    private static final int COLOR_SECONDARY = 0xFF93A6AF;
+    private static final int COLOR_MUTED = 0xFF5E727C;
+
     private CanbusClient client;
 
     private TextView tvStatus;
-    private TextView tvCanbusId;
     private TextView tvOilCurrent;
-    private TextView tvOilCurrentRaw;
     private TextView tvOilTrip;
     private TextView tvMileage;
-    private TextView tvSteeringAngle;
-    private TextView tvSteeringRaw;
-    private TextView tvDebug;
+    private TextView tvDoorBadge;
+    private TextView tvTireBadge;
+    private TextView tvDebugStrip;
 
-    private DoorDiagramView doorDiagram;
-    private TireDiagramView tireDiagram;
+    private CarStatusView carStatus;
+    private SteeringGaugeView steerGauge;
 
-    private LinearLayout debugOverlay;
+    private View debugOverlay;
     private TextView tvDebugSummary;
     private TextView tvDebugCodes;
     private ListView lvDebug;
@@ -65,6 +67,7 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
     private TextView tvLocDetail;
     private TextView tvLocCoords;
     private TextView tvLocStatus;
+    private TextView tvLocBadge;
 
     private final Runnable locationRefresh = new Runnable() {
         @Override
@@ -78,9 +81,6 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
-
-        View root = findViewById(R.id.root);
-        root.setBackground(new CockpitBackgroundDrawable(getResources().getDisplayMetrics().density));
 
         bindViews();
         setupDebugOverlay();
@@ -123,17 +123,15 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
 
     private void bindViews() {
         tvStatus = findViewById(R.id.tvStatus);
-        tvCanbusId = findViewById(R.id.tvCanbusId);
         tvOilCurrent = findViewById(R.id.tvOilCurrent);
-        tvOilCurrentRaw = findViewById(R.id.tvOilCurrentRaw);
         tvOilTrip = findViewById(R.id.tvOilTrip);
         tvMileage = findViewById(R.id.tvMileage);
-        tvSteeringAngle = findViewById(R.id.tvSteeringAngle);
-        tvSteeringRaw = findViewById(R.id.tvSteeringRaw);
-        tvDebug = findViewById(R.id.tvDebug);
+        tvDoorBadge = findViewById(R.id.tvDoorBadge);
+        tvTireBadge = findViewById(R.id.tvTireBadge);
+        tvDebugStrip = findViewById(R.id.tvDebugStrip);
 
-        doorDiagram = findViewById(R.id.doorDiagram);
-        tireDiagram = findViewById(R.id.tireDiagram);
+        carStatus = findViewById(R.id.carStatus);
+        steerGauge = findViewById(R.id.steerGauge);
 
         debugOverlay = findViewById(R.id.debugOverlay);
         tvDebugSummary = findViewById(R.id.tvDebugSummary);
@@ -144,6 +142,10 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
         tvLocDetail = findViewById(R.id.tvLocDetail);
         tvLocCoords = findViewById(R.id.tvLocCoords);
         tvLocStatus = findViewById(R.id.tvLocStatus);
+        tvLocBadge = findViewById(R.id.tvLocBadge);
+
+        setBadge(tvDoorBadge, "等待数据", 0);
+        setBadge(tvTireBadge, "胎压 --", 0);
     }
 
     // ---------------- 定位推送面板 ----------------
@@ -233,24 +235,32 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
             tvLocCoords.setText("—");
         }
 
+        boolean hasError = live.lastError != null && !live.lastError.isEmpty();
         StringBuilder sb = new StringBuilder();
-        sb.append(live.serviceRunning ? "服务：运行中" : "服务：未启动");
-        sb.append(" · 待发送 ").append(live.pendingMessages).append(" 条");
+        sb.append(live.serviceRunning ? "运行中" : "未启动");
+        sb.append(" · 待发送 ").append(live.pendingMessages).append(" 条 · ");
         if (live.tripRunning) {
-            sb.append("\n行程中 · ").append(String.format(Locale.US, "%.2f km", live.tripDistanceKm))
-                    .append(" · ").append(formatDuration(live.tripDurationSec));
+            sb.append("行程中 ").append(String.format(Locale.US, "%.2f km", live.tripDistanceKm))
+                    .append(' ').append(formatDuration(live.tripDurationSec));
         } else {
-            sb.append(" · 行程空闲");
+            sb.append("行程空闲");
         }
         if (live.lastEvent != null && !live.lastEvent.isEmpty()) {
-            sb.append("\n最近事件：").append(live.lastEvent);
+            sb.append(" · ").append(live.lastEvent);
         }
-        boolean hasError = live.lastError != null && !live.lastError.isEmpty();
         if (hasError) {
-            sb.append("\n错误：").append(live.lastError);
+            sb.append(" · 错误：").append(live.lastError);
         }
         tvLocStatus.setText(sb.toString());
-        tvLocStatus.setTextColor(Color.parseColor(hasError ? "#FFC66D" : "#8096A3"));
+        tvLocStatus.setTextColor(hasError ? COLOR_AMBER : COLOR_MUTED);
+
+        if (tvLocBadge != null) {
+            if (live.serviceRunning) {
+                setBadge(tvLocBadge, "运行中", 1);
+            } else {
+                setBadge(tvLocBadge, "未启动", 0);
+            }
+        }
     }
 
     private static String formatDuration(long sec) {
@@ -296,9 +306,8 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
 
     private void animateEntrance() {
         int[] ids = {
-                R.id.panelDoors,
-                R.id.panelTires,
-                R.id.panelVehicle,
+                R.id.panelCar,
+                R.id.panelSteer,
                 R.id.panelEconomy,
                 R.id.panelLocation,
                 R.id.panelDebug
@@ -323,18 +332,20 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
 
     @Override
     public void onConnectionChanged(boolean connected, String message) {
+        if (tvStatus == null) {
+            return;
+        }
         tvStatus.setText("● " + message);
-        tvStatus.setTextColor(Color.parseColor(connected ? "#7CF0C4" : "#FFC66D"));
-        tvStatus.setBackgroundResource(connected
-                ? R.drawable.bg_status_ok
-                : R.drawable.bg_status_warn);
+        tvStatus.setTextColor(connected ? COLOR_GREEN : COLOR_AMBER);
     }
 
     @Override
     public void onWarning(String message) {
+        if (tvStatus == null) {
+            return;
+        }
         tvStatus.setText("● " + message);
-        tvStatus.setTextColor(Color.parseColor("#FF8A80"));
-        tvStatus.setBackgroundResource(R.drawable.bg_status_error);
+        tvStatus.setTextColor(COLOR_RED);
     }
 
     @Override
@@ -359,45 +370,100 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
 
     private void render(Cs55Protocol.Snapshot s) {
         lastCanbusId = s.canbusId;
-        if (s.canbusId < 0) {
-            tvCanbusId.setText("canbusId 等待上报");
-            tvCanbusId.setTextColor(Color.parseColor("#8096A3"));
-        } else {
-            boolean supported = Cs55Protocol.isSupportedCanbusId(s.canbusId);
-            tvCanbusId.setText(String.format(Locale.US, "canbusId %d · %s",
-                    s.canbusId, supported ? "RZC 18款 CS55" : "非目标车型"));
-            tvCanbusId.setTextColor(supported
-                    ? Color.parseColor("#8096A3")
-                    : Color.parseColor("#FF8A65"));
-        }
 
-        doorDiagram.setSnapshot(s);
-        tireDiagram.setSnapshot(s);
+        carStatus.setSnapshot(s);
+
+        float deg = s.steeringSeen ? Cs55Protocol.steeringDegrees(s.steeringRaw) : 0f;
+        steerGauge.setState(s.steeringSeen, deg, s.steeringRaw, s.steeringSeen);
 
         tvOilCurrent.setText(Cs55Protocol.oilValueText(
                 s.seen(Cs55Protocol.U_CUR_OIL_EXPEND), s.value(Cs55Protocol.U_CUR_OIL_EXPEND)));
-        tvOilCurrentRaw.setText(Cs55Protocol.oilRawText(
-                s.seen(Cs55Protocol.U_CUR_OIL_EXPEND), s.value(Cs55Protocol.U_CUR_OIL_EXPEND)));
-
         tvOilTrip.setText(Cs55Protocol.oilValueText(
                 s.seen(Cs55Protocol.U_CUR_TRIP_OIL_EXPEND), s.value(Cs55Protocol.U_CUR_TRIP_OIL_EXPEND)));
         tvMileage.setText(Cs55Protocol.mileageValueText(
                 s.seen(Cs55Protocol.U_DRIVING_MILEAGE), s.value(Cs55Protocol.U_DRIVING_MILEAGE)));
 
-        tvSteeringAngle.setText(Cs55Protocol.steeringAngleValueText(
-                s.steeringSeen, s.steeringRaw));
-        tvSteeringRaw.setText(Cs55Protocol.steeringRawText(
-                s.steeringSeen, s.steeringRaw));
-
-        if (s.lastCode >= 0) {
-            int lastValue = s.lastCode == Cs55Protocol.U_CANBUS_ID
-                    ? s.canbusId : s.value(s.lastCode);
-            String time = String.format(Locale.US, "%tT", new Date(s.lastUpdateMs));
-            tvDebug.setText(String.format(Locale.US,
-                    "全量注册 0~213 · canbusId=%d · lastCode=%d · value=%d · %s",
-                    s.canbusId, s.lastCode, lastValue, time));
-        }
+        updateDoorBadge(s);
+        updateTireBadge(s);
         updateDebugSummary();
+    }
+
+    private void updateDoorBadge(Cs55Protocol.Snapshot s) {
+        int[] codes = {
+                Cs55Protocol.U_DOOR_ENGINE,
+                Cs55Protocol.U_DOOR_FL,
+                Cs55Protocol.U_DOOR_FR,
+                Cs55Protocol.U_DOOR_RL,
+                Cs55Protocol.U_DOOR_RR,
+                Cs55Protocol.U_DOOR_TRUNK
+        };
+        int seen = 0;
+        int open = 0;
+        for (int code : codes) {
+            if (s.seen(code)) {
+                seen++;
+                if (s.value(code) != 0) {
+                    open++;
+                }
+            }
+        }
+        if (seen == 0) {
+            setBadge(tvDoorBadge, "等待数据", 0);
+        } else if (open > 0) {
+            setBadge(tvDoorBadge, open + " 门打开", 2);
+        } else {
+            setBadge(tvDoorBadge, (seen == 6 ? 6 : seen) + " 门关闭", 1);
+        }
+    }
+
+    private void updateTireBadge(Cs55Protocol.Snapshot s) {
+        int[] pCodes = {
+                Cs55Protocol.U_TIRE_PRESSURE_FL,
+                Cs55Protocol.U_TIRE_PRESSURE_FR,
+                Cs55Protocol.U_TIRE_PRESSURE_RL,
+                Cs55Protocol.U_TIRE_PRESSURE_RR
+        };
+        int[] aCodes = {
+                Cs55Protocol.U_TIRE_ALARM_FL,
+                Cs55Protocol.U_TIRE_ALARM_FR,
+                Cs55Protocol.U_TIRE_ALARM_RL,
+                Cs55Protocol.U_TIRE_ALARM_RR
+        };
+        boolean alarm = false;
+        int ok = 0;
+        for (int i = 0; i < 4; i++) {
+            if (s.seen(pCodes[i]) && Cs55Protocol.pressureValid(s.value(pCodes[i]))) {
+                ok++;
+            }
+            if (s.seen(aCodes[i]) && !Cs55Protocol.tireAlarmText(s.value(aCodes[i])).isEmpty()) {
+                alarm = true;
+            }
+        }
+        if (alarm) {
+            setBadge(tvTireBadge, "胎压异常", 2);
+        } else if (ok == 4) {
+            setBadge(tvTireBadge, "胎压正常", 1);
+        } else {
+            setBadge(tvTireBadge, "胎压 --", 0);
+        }
+    }
+
+    /** type: 0 中性/等待, 1 正常(绿), 2 异常(红) */
+    private void setBadge(TextView tv, String text, int type) {
+        if (tv == null) {
+            return;
+        }
+        tv.setText(text);
+        if (type == 1) {
+            tv.setBackgroundResource(R.drawable.bg_badge_green);
+            tv.setTextColor(COLOR_GREEN);
+        } else if (type == 2) {
+            tv.setBackgroundResource(R.drawable.bg_badge_red);
+            tv.setTextColor(COLOR_RED);
+        } else {
+            tv.setBackgroundResource(R.drawable.bg_badge_muted);
+            tv.setTextColor(COLOR_SECONDARY);
+        }
     }
 
     private void updateDebugSummary() {
@@ -405,9 +471,14 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
             return;
         }
         String idText = lastCanbusId >= 0 ? "canbusId=" + lastCanbusId : "canbusId 未知";
-        tvDebugSummary.setText(String.format(Locale.US,
+        String summary = String.format(Locale.US,
                 "事件 %d · 不同 code %d · 保留 %d 条 · %s",
-                debugEventCount, debugCodes.size(), debugLines.size(), idText));
+                debugEventCount, debugCodes.size(), debugLines.size(), idText);
+        tvDebugSummary.setText(summary);
+        if (tvDebugStrip != null) {
+            tvDebugStrip.setText(String.format(Locale.US,
+                    "事件 %d · code %d · 保留 %d 条", debugEventCount, debugCodes.size(), debugLines.size()));
+        }
 
         StringBuilder sb = new StringBuilder("已上报 code：");
         if (debugCodes.isEmpty()) {

@@ -250,6 +250,10 @@ public final class Cs55Protocol {
                 raw, max * 2, max);
     }
 
+    public static int trackAngleMax() {
+        return readTrackAngleMax();
+    }
+
     private static int readTrackAngleMax() {
         try {
             Class<?> sp = Class.forName("android.os.SystemProperties");

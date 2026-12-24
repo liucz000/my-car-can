@@ -1,13 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg_cockpit">#06090D</color>
-    <color name="panel">#0E171E</color>
-    <color name="panel_stroke">#1C2B35</color>
-    <color name="text_primary">#EAF4F7</color>
-    <color name="text_secondary">#B7C8D1</color>
-    <color name="text_muted">#8096A3</color>
-    <color name="accent_cyan">#4CE0E6</color>
-    <color name="accent_amber">#FFB84D</color>
-    <color name="accent_red">#FF5D5D</color>
-    <color name="accent_green">#5BE49B</color>
+    <color name="bg_cockpit">#070C0F</color>
+    <color name="panel">#0F171C</color>
+    <color name="panel_stroke">#1A252C</color>
+    <color name="text_primary">#EAF2F5</color>
+    <color name="text_secondary">#93A6AF</color>
+    <color name="text_muted">#5E727C</color>
+    <color name="text_title">#C9D7DD</color>
+    <color name="accent_cyan">#5AD7EC</color>
+    <color name="accent_amber">#FFB454</color>
+    <color name="accent_red">#FF7A70</color>
+    <color name="accent_green">#6FE3B4</color>
 </resources>
