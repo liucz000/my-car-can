@@ -1,10 +1,14 @@
 package com.cs55.monitor;
 
 import android.app.Activity;
+import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.Color;
+import android.os.BatteryManager;
 import android.os.Bundle;
 import android.view.View;
 import android.view.animation.DecelerateInterpolator;
@@ -14,6 +18,9 @@ import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.BufferedReader;
+import java.io.FileInputStream;
+import java.io.InputStreamReader;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.Locale;
@@ -30,7 +37,12 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
     private TextView tvOilCurrentRaw;
     private TextView tvOilTrip;
     private TextView tvMileage;
+    private TextView tvVoltage;
+    private TextView tvVoltageRaw;
+    private TextView tvSteeringAngle;
+    private TextView tvSteeringRaw;
     private TextView tvDebug;
+    private int batteryVoltageMv = -1;
 
     private DoorDiagramView doorDiagram;
     private TireDiagramView tireDiagram;
@@ -64,15 +76,37 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
         client = new CanbusClient(this, this);
     }
 
+    private final BroadcastReceiver batteryReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            updateBatteryFromIntent(intent);
+        }
+    };
+
     @Override
     protected void onStart() {
         super.onStart();
         resetDebugLog(false);
+        registerReceiver(batteryReceiver, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        Intent battery = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        if (battery != null) {
+            updateBatteryFromIntent(battery);
+        }
+        if (batteryVoltageMv <= 0) {
+            int fallbackMv = readSysfsVoltageMv();
+            if (fallbackMv > 0) {
+                updateBatteryVoltage(fallbackMv);
+            }
+        }
         client.start();
     }
 
     @Override
     protected void onStop() {
+        try {
+            unregisterReceiver(batteryReceiver);
+        } catch (Throwable ignored) {
+        }
         client.stop();
         super.onStop();
     }
@@ -93,6 +127,10 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
         tvOilCurrentRaw = findViewById(R.id.tvOilCurrentRaw);
         tvOilTrip = findViewById(R.id.tvOilTrip);
         tvMileage = findViewById(R.id.tvMileage);
+        tvVoltage = findViewById(R.id.tvVoltage);
+        tvVoltageRaw = findViewById(R.id.tvVoltageRaw);
+        tvSteeringAngle = findViewById(R.id.tvSteeringAngle);
+        tvSteeringRaw = findViewById(R.id.tvSteeringRaw);
         tvDebug = findViewById(R.id.tvDebug);
 
         doorDiagram = findViewById(R.id.doorDiagram);
@@ -149,6 +187,7 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
         int[] ids = {
                 R.id.panelDoors,
                 R.id.panelTires,
+                R.id.panelVehicle,
                 R.id.panelEconomy,
                 R.id.panelEngine,
                 R.id.panelDebug
@@ -233,6 +272,11 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
                 s.seen(Cs55Protocol.U_CUR_TRIP_OIL_EXPEND), s.value(Cs55Protocol.U_CUR_TRIP_OIL_EXPEND)));
         tvMileage.setText(Cs55Protocol.mileageValueText(
                 s.seen(Cs55Protocol.U_DRIVING_MILEAGE), s.value(Cs55Protocol.U_DRIVING_MILEAGE)));
+
+        tvSteeringAngle.setText(Cs55Protocol.steeringAngleValueText(
+                s.steeringSeen, s.steeringRaw));
+        tvSteeringRaw.setText(Cs55Protocol.steeringRawText(
+                s.steeringSeen, s.steeringRaw));
 
         boolean rpmDefined = Cs55Protocol.U_RPM >= 0;
         gaugeRpm.setReading(
@@ -329,5 +373,57 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
         }
         cm.setPrimaryClip(ClipData.newPlainText("CS55 CANBUS debug", report.toString()));
         Toast.makeText(this, "已复制 " + debugLines.size() + " 条调试日志", Toast.LENGTH_SHORT).show();
+    }
+
+    private void updateBatteryFromIntent(Intent intent) {
+        if (intent == null) {
+            return;
+        }
+        int mv = intent.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1);
+        if (mv > 0) {
+            updateBatteryVoltage(mv);
+        }
+    }
+
+    private void updateBatteryVoltage(int mv) {
+        batteryVoltageMv = mv;
+        if (tvVoltage != null) {
+            tvVoltage.setText(String.format(Locale.US, "%.1f", mv / 1000.0f));
+        }
+        if (tvVoltageRaw != null) {
+            tvVoltageRaw.setText(String.format(Locale.US,
+                    "RAW %d mV · Android BatteryManager", mv));
+        }
+    }
+
+    private int readSysfsVoltageMv() {
+        String[] paths = {
+                "/sys/class/power_supply/battery/voltage_now",
+                "/sys/class/power_supply/battery/voltage_avg",
+                "/sys/class/power_supply/battery/batt_vol"
+        };
+        for (String path : paths) {
+            BufferedReader reader = null;
+            try {
+                reader = new BufferedReader(new InputStreamReader(new FileInputStream(path)));
+                String line = reader.readLine();
+                if (line == null) {
+                    continue;
+                }
+                int raw = Integer.parseInt(line.trim());
+                if (raw > 0) {
+                    return raw > 100000 ? raw / 1000 : raw;
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                if (reader != null) {
+                    try {
+                        reader.close();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        }
+        return -1;
     }
 }

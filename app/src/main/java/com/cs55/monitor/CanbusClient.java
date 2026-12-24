@@ -13,17 +13,16 @@ import com.syu.ipc.IModuleCallback;
 import com.syu.ipc.IRemoteModule;
 import com.syu.ipc.IRemoteToolkit;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
-import java.util.List;
 import java.util.Locale;
 
 /**
- * 只读 CANBUS 客户端：绑定 com.syu.ms/app.ToolkitService，取 module 7。
+ * 只读 CANBUS / MAIN 客户端：绑定 com.syu.ms/app.ToolkitService。
  *
- * 调试版本会注册 0439 协议的全部数据码 0..213 + 1000(canbusId)，
- * 并把收到的每一个 updateCode 原样记录为 DebugEvent。
+ * - module 7 CANBUS：调试版本注册 0439 全部 0..213 + 1000(canbusId)
+ * - module 0 MAIN：注册 code 41（DataMain.sSteerAngle 方向盘原始角度）
+ * 所有收到的 updateCode 都记录为 DebugEvent，不下发任何 cmd()。
  */
 public final class CanbusClient {
     private static final String TAG = "CS55_DEBUG";
@@ -39,19 +38,22 @@ public final class CanbusClient {
     }
 
     /**
-     * 一次 CANBUS 回调的完整快照，保留原始数组便于调试。
+     * 一次模块回调的完整快照，保留原始数组便于调试。
      */
     public static final class DebugEvent {
         public final long seq;
         public final long timeMs;
+        public final String source;
         public final int code;
         public final int[] ints;
         public final float[] flts;
         public final String[] strs;
 
-        public DebugEvent(long seq, long timeMs, int code, int[] ints, float[] flts, String[] strs) {
+        public DebugEvent(long seq, long timeMs, String source, int code,
+                          int[] ints, float[] flts, String[] strs) {
             this.seq = seq;
             this.timeMs = timeMs;
+            this.source = source;
             this.code = code;
             this.ints = ints;
             this.flts = flts;
@@ -63,8 +65,14 @@ public final class CanbusClient {
             sb.append(String.format(Locale.US, "%tT.%03d",
                     new Date(timeMs), timeMs % 1000L));
             sb.append("  #").append(seq);
+            sb.append("  [").append(source).append(']');
             sb.append("  code=").append(code);
-            String label = Cs55Protocol.debugLabel(code);
+            String label;
+            if ("MAIN".equals(source) && code == Cs55Protocol.MAIN_CODE_STEERING) {
+                label = "方向盘角度原始值";
+            } else {
+                label = Cs55Protocol.debugLabel(code);
+            }
             if (!label.isEmpty()) {
                 sb.append(" (").append(label).append(')');
             }
@@ -84,6 +92,7 @@ public final class CanbusClient {
     private static final String MS_PACKAGE = "com.syu.ms";
     private static final String MS_SERVICE = "app.ToolkitService";
     private static final String MS_ACTION = "com.syu.ms.toolkit";
+    private static final int MODULE_MAIN = 0;
     private static final int MODULE_CANBUS = 7;
     private static final long RETRY_DELAY_MS = 1500L;
 
@@ -109,11 +118,15 @@ public final class CanbusClient {
     private int canbusId = -1;
     private int lastCode = -1;
     private long lastUpdateMs = 0L;
+    private int steeringRaw = -1;
+    private boolean steeringSeen = false;
+    private long steeringUpdateMs = 0L;
     private long debugSeq = 0L;
 
     private volatile boolean started;
     private volatile boolean bound;
     private IRemoteModule canbusModule;
+    private IRemoteModule mainModule;
 
     private final Runnable retryRunnable = new Runnable() {
         @Override
@@ -140,6 +153,7 @@ public final class CanbusClient {
                 event = new DebugEvent(
                         debugSeq,
                         now,
+                        "CAN",
                         updateCode,
                         ints == null ? null : ints.clone(),
                         flts == null ? null : flts.clone(),
@@ -155,8 +169,49 @@ public final class CanbusClient {
                     data[updateCode] = value;
                     seen[updateCode] = true;
                 }
-                snapshot = new Cs55Protocol.Snapshot(
-                        canbusId, data.clone(), seen.clone(), lastCode, lastUpdateMs);
+                snapshot = buildSnapshotLocked();
+            }
+            final DebugEvent finalEvent = event;
+            final Cs55Protocol.Snapshot finalSnapshot = snapshot;
+            Log.d(TAG, finalEvent.formatLine());
+            mainHandler.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (started) {
+                        listener.onDebugEvent(finalEvent);
+                        listener.onSnapshot(finalSnapshot);
+                    }
+                }
+            });
+        }
+    };
+
+    private final IModuleCallback mainCallback = new IModuleCallback.Stub() {
+        @Override
+        public void update(int updateCode, int[] ints, float[] flts, String[] strs) {
+            if (!started) {
+                return;
+            }
+            if (updateCode != Cs55Protocol.MAIN_CODE_STEERING || ints == null || ints.length == 0) {
+                return;
+            }
+            DebugEvent event;
+            Cs55Protocol.Snapshot snapshot;
+            synchronized (lock) {
+                long now = System.currentTimeMillis();
+                steeringRaw = ints[0];
+                steeringSeen = true;
+                steeringUpdateMs = now;
+                debugSeq++;
+                event = new DebugEvent(
+                        debugSeq,
+                        now,
+                        "MAIN",
+                        updateCode,
+                        ints.clone(),
+                        flts == null ? null : flts.clone(),
+                        strs == null ? null : strs.clone());
+                snapshot = buildSnapshotLocked();
             }
             final DebugEvent finalEvent = event;
             final Cs55Protocol.Snapshot finalSnapshot = snapshot;
@@ -202,7 +257,20 @@ public final class CanbusClient {
                 for (int code : REGISTER_CODES) {
                     module.register(callback, code, 1);
                 }
-                reportConnection(true, "已连接 MainServer（CANBUS 全量调试）");
+
+                try {
+                    IRemoteModule main = toolkit.getRemoteModule(MODULE_MAIN);
+                    if (main != null) {
+                        mainModule = main;
+                        main.register(mainCallback, Cs55Protocol.MAIN_CODE_STEERING, 1);
+                    } else {
+                        Log.w(TAG, "MAIN module 0 unavailable; steering angle disabled");
+                    }
+                } catch (Throwable t) {
+                    Log.w(TAG, "Register MAIN steering angle failed: " + t.getMessage());
+                }
+
+                reportConnection(true, "已连接 MainServer（CANBUS 全量 + MAIN 方向盘）");
             } catch (Throwable t) {
                 reportWarning("注册 CANBUS 回调失败: " + t.getMessage());
                 disconnectAndRetry();
@@ -213,6 +281,7 @@ public final class CanbusClient {
         public void onServiceDisconnected(ComponentName name) {
             bound = false;
             canbusModule = null;
+            mainModule = null;
             reportConnection(false, "MainServer 断开，重连中...");
             scheduleRetry();
         }
@@ -240,9 +309,12 @@ public final class CanbusClient {
         mainHandler.removeCallbacks(retryRunnable);
 
         IRemoteModule module;
+        IRemoteModule main;
         synchronized (lock) {
             module = canbusModule;
+            main = mainModule;
             canbusModule = null;
+            mainModule = null;
         }
         if (module != null) {
             for (int code : REGISTER_CODES) {
@@ -250,6 +322,12 @@ public final class CanbusClient {
                     module.unregister(callback, code);
                 } catch (Throwable ignored) {
                 }
+            }
+        }
+        if (main != null) {
+            try {
+                main.unregister(mainCallback, Cs55Protocol.MAIN_CODE_STEERING);
+            } catch (Throwable ignored) {
             }
         }
         if (bound) {
@@ -265,11 +343,26 @@ public final class CanbusClient {
         canbusId = -1;
         lastCode = -1;
         lastUpdateMs = 0L;
+        steeringRaw = -1;
+        steeringSeen = false;
+        steeringUpdateMs = 0L;
         debugSeq = 0L;
         for (int i = 0; i < data.length; i++) {
             data[i] = 0;
             seen[i] = false;
         }
+    }
+
+    private Cs55Protocol.Snapshot buildSnapshotLocked() {
+        return new Cs55Protocol.Snapshot(
+                canbusId,
+                data.clone(),
+                seen.clone(),
+                lastCode,
+                lastUpdateMs,
+                steeringRaw,
+                steeringSeen,
+                steeringUpdateMs);
     }
 
     private void bind() {
@@ -300,6 +393,7 @@ public final class CanbusClient {
 
     private void disconnectAndRetry() {
         canbusModule = null;
+        mainModule = null;
         if (bound) {
             try {
                 appContext.unbindService(connection);

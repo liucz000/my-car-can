@@ -1,5 +1,6 @@
 package com.cs55.monitor;
 
+import java.lang.reflect.Method;
 import java.util.Locale;
 
 /**
@@ -14,6 +15,9 @@ public final class Cs55Protocol {
 
     public static final int U_CANBUS_ID = 1000;
     public static final int MAX_CODE = 214;
+
+    // MainServer module 0 的 updateCode：方向盘原始角度（DataMain.sSteerAngle）
+    public static final int MAIN_CODE_STEERING = 41;
 
     public static final int CANBUS_ID_RZC_439 = 7406007;   // CAR_439_RZC_ChangAn_18CS55
     public static final int CANBUS_ID_RZC_452_H = 3932612; // CAR_452_RZC_ChangAn_18CS55_H
@@ -80,7 +84,7 @@ public final class Cs55Protocol {
             case U_DOOR_TRUNK: return "后备箱";
             case U_OPTIMAL_OIL_EXPEND: return "理论最优油耗/模式";
             case U_CUR_OIL_EXPEND: return "瞬时油耗";
-            case U_DRIVING_MILEAGE: return "行驶/续航里程";
+            case U_DRIVING_MILEAGE: return "行车里程 (raw×0.1km)";
             case U_CUR_TRIP_OIL_EXPEND: return "单程油耗";
             case U_TIRE_PRESSURE_FL: return "左前胎压";
             case U_TIRE_PRESSURE_FR: return "右前胎压";
@@ -236,14 +240,55 @@ public final class Cs55Protocol {
         if (!seen) {
             return "--";
         }
-        return raw + " km";
+        // 实车确认：code 100 原始值单位为 0.1 km，27 -> 2.7 km。
+        return String.format(Locale.US, "%.1f km", raw / 10.0f);
     }
 
     public static String mileageValueText(boolean seen, int raw) {
         if (!seen) {
             return "--";
         }
-        return String.valueOf(raw);
+        return String.format(Locale.US, "%.1f", raw / 10.0f);
+    }
+
+    /**
+     * MainServer 使用 persist.fyt.track_angle_max（默认 40°）做轨迹角度上限，
+     * module 0 的 code 41 是原始字节：直行中心为 max*2，范围 0..max*4。
+     * 角度 = (raw - max*2) / 2，单位为度；直行时 RAW≈80（默认 max=40）。
+     */
+    public static float steeringDegrees(int raw) {
+        int max = readTrackAngleMax();
+        int center = max * 2;
+        return (raw - center) / 2.0f;
+    }
+
+    public static String steeringAngleValueText(boolean seen, int raw) {
+        if (!seen) {
+            return "--";
+        }
+        return String.format(Locale.US, "%+.1f", steeringDegrees(raw));
+    }
+
+    public static String steeringRawText(boolean seen, int raw) {
+        int max = readTrackAngleMax();
+        if (!seen) {
+            return "等待 MAIN module code 41（直行 RAW≈" + (max * 2) + "）";
+        }
+        return String.format(Locale.US, "RAW %d · 中心 %d · 上限 ±%d°",
+                raw, max * 2, max);
+    }
+
+    private static int readTrackAngleMax() {
+        try {
+            Class<?> sp = Class.forName("android.os.SystemProperties");
+            Method getInt = sp.getMethod("getInt", String.class, int.class);
+            int value = (Integer) getInt.invoke(null, "persist.fyt.track_angle_max", 40);
+            if (value > 0 && value <= 180) {
+                return value;
+            }
+        } catch (Throwable ignored) {
+        }
+        return 40;
     }
 
     public static String formatUnsupported(Snapshot s, int code, String unit) {
@@ -262,13 +307,20 @@ public final class Cs55Protocol {
         public final boolean[] seen;
         public final int lastCode;
         public final long lastUpdateMs;
+        public final int steeringRaw;
+        public final boolean steeringSeen;
+        public final long steeringUpdateMs;
 
-        public Snapshot(int canbusId, int[] values, boolean[] seen, int lastCode, long lastUpdateMs) {
+        public Snapshot(int canbusId, int[] values, boolean[] seen, int lastCode, long lastUpdateMs,
+                        int steeringRaw, boolean steeringSeen, long steeringUpdateMs) {
             this.canbusId = canbusId;
             this.values = values;
             this.seen = seen;
             this.lastCode = lastCode;
             this.lastUpdateMs = lastUpdateMs;
+            this.steeringRaw = steeringRaw;
+            this.steeringSeen = steeringSeen;
+            this.steeringUpdateMs = steeringUpdateMs;
         }
 
         public int value(int code) {
