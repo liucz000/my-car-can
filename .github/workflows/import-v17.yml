@@ -1,0 +1,38 @@
+name: Import v1.7 UI overlay
+
+on:
+  push:
+    branches: [v17-import]
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Download and verify overlay
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --connect-timeout 20 -o /tmp/overlay.tar.gz "https://aka.doubaocdn.com/s/jDYNVQDLFM"
+          ACT="$(sha256sum /tmp/overlay.tar.gz | awk '{print $1}')"
+          echo "overlay sha256=$ACT"
+          test "$ACT" = "0d4d64f866201e1c112c2963f81246547126a57688112c165f6a8cfdc7a24a7a"
+          tar -xzf /tmp/overlay.tar.gz -C .
+
+      - name: Apply changes and push to main
+        run: |
+          set -euo pipefail
+          git rm -q app/src/main/java/com/cs55/monitor/DoorDiagramView.java app/src/main/java/com/cs55/monitor/TireDiagramView.java app/src/main/java/com/cs55/monitor/CockpitBackgroundDrawable.java
+          git add -A
+          git status --short
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "v1.7: Bento UI with 2019 CS55 top-view car, door/tire overlays, steering gauge, no header"
+          git push origin HEAD:main
