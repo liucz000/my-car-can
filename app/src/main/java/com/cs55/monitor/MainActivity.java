@@ -22,6 +22,9 @@ import com.cs55.monitor.push.AddressInfo;
 import com.cs55.monitor.push.LiveState;
 import com.cs55.monitor.push.LocationFix;
 import com.cs55.monitor.push.LocationPushService;
+import com.cs55.monitor.trip.TripConfig;
+import com.cs55.monitor.trip.TripService;
+import com.cs55.monitor.trip.TripState;
 
 import java.util.ArrayList;
 import java.util.Locale;
@@ -30,6 +33,7 @@ import java.util.TreeSet;
 public class MainActivity extends Activity implements CanbusClient.Listener {
     private static final int MAX_DEBUG_LINES = 1000;
     private static final int REQ_LOCATION = 2001;
+    private static final int REQ_TRIP_LOCATION = 2002;
 
     private static final int COLOR_GREEN = 0xFF6FE3B4;
     private static final int COLOR_AMBER = 0xFFFFB454;
@@ -38,6 +42,8 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
     private static final int COLOR_MUTED = 0xFF5E727C;
 
     private CanbusClient client;
+    private boolean requestingTripPerm = false;
+    private boolean tripPermDenied = false;
 
     private TextView tvStatus;
     private TextView tvOilCurrent;
@@ -95,6 +101,7 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
         super.onStart();
         resetDebugLog(false);
         client.start();
+        ensureTripService();
         uiHandler.removeCallbacks(locationRefresh);
         uiHandler.post(locationRefresh);
     }
@@ -187,19 +194,60 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
 
     private boolean ensureLocationPermission() {
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED
+                && checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
                 == PackageManager.PERMISSION_GRANTED) {
             return true;
         }
         requestPermissions(new String[]{
                 Manifest.permission.ACCESS_FINE_LOCATION,
-                Manifest.permission.ACCESS_COARSE_LOCATION
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+                Manifest.permission.ACCESS_BACKGROUND_LOCATION
         }, REQ_LOCATION);
         return false;
+    }
+
+    /** 开机自启的行程记录服务：授权后确保在后台运行（未开启自动记录时不动）。 */
+    private void ensureTripService() {
+        TripConfig cfg = new TripConfig(this);
+        if (!cfg.isAutoRecord()) {
+            return;
+        }
+        boolean fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+        boolean bg = checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+        if (!fine || !bg) {
+            if (!requestingTripPerm && !tripPermDenied) {
+                requestingTripPerm = true;
+                requestPermissions(new String[]{
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                        Manifest.permission.ACCESS_BACKGROUND_LOCATION
+                }, REQ_TRIP_LOCATION);
+            }
+            return;
+        }
+        if (!TripState.get().serviceRunning) {
+            TripService.start(this);
+        }
     }
 
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_TRIP_LOCATION) {
+            requestingTripPerm = false;
+            if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                    == PackageManager.PERMISSION_GRANTED
+                    && checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                    == PackageManager.PERMISSION_GRANTED) {
+                ensureTripService();
+            } else {
+                tripPermDenied = true;
+            }
+            return;
+        }
         if (requestCode != REQ_LOCATION) {
             return;
         }
@@ -210,6 +258,7 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
         } else {
             Toast.makeText(this, "缺少定位权限，无法启动定位推送", Toast.LENGTH_LONG).show();
         }
+        ensureTripService();
     }
 
     private void renderLocation() {
@@ -251,6 +300,7 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
         if (hasError) {
             sb.append(" · 错误：").append(live.lastError);
         }
+        sb.append(" · 轨迹 ").append(tripStatusText());
         tvLocStatus.setText(sb.toString());
         tvLocStatus.setTextColor(hasError ? COLOR_AMBER : COLOR_MUTED);
 
@@ -261,6 +311,27 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
                 setBadge(tvLocBadge, "未启动", 0);
             }
         }
+    }
+
+    private String tripStatusText() {
+        TripState ts = TripState.get();
+        TripConfig cfg = new TripConfig(this);
+        if (!ts.serviceRunning) {
+            if (!cfg.isAutoRecord()) {
+                return "已关闭";
+            }
+            return cfg.isCloudSyncConfigured() ? "启动中" : "未运行";
+        }
+        if (ts.running) {
+            return String.format(Locale.US, "行程中 %.1f km", ts.distanceKm);
+        }
+        if (!cfg.isCloudSyncConfigured()) {
+            return "仅记录本地";
+        }
+        if (ts.pendingUploads > 0) {
+            return "待同步 " + ts.pendingUploads + " 段";
+        }
+        return "已同步";
     }
 
     private static String formatDuration(long sec) {

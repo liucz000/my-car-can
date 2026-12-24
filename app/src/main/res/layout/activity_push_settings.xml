@@ -34,8 +34,70 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="定位 → 高德逆地理（和风兜底）→ 企业微信机器人卡片。Key 与 webhook 只保存在本机。"
+            android:text="云端行程（Cloudflare Workers）与定位推送（企业微信，可留空）。Key、Webhook 与 Token 只保存在本机。"
             android:lineSpacingExtra="2dp" />
+
+        <!-- 云端行程轨迹（Cloudflare Workers + D1） -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="12dp">
+
+            <TextView
+                style="@style/CardTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="云端行程轨迹 · Cloudflare Workers" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="后台自动记录行程与轨迹并上传；地址和 Token 只保存在本机。"
+                android:textColor="@color/text_muted"
+                android:textSize="11sp" />
+
+            <TextView
+                style="@style/FormLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="Worker 地址" />
+
+            <EditText
+                android:id="@+id/etTripWorkerUrl"
+                style="@style/FormInput"
+                android:hint="https://my-car-can-trips.xxx.workers.dev"
+                android:inputType="textUri"
+                android:singleLine="true" />
+
+            <TextView
+                style="@style/FormLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="设备 Token（Worker 的 TRIP_TOKEN）" />
+
+            <EditText
+                android:id="@+id/etTripToken"
+                style="@style/FormInput"
+                android:hint="与 wrangler secret put TRIP_TOKEN 设置的一致"
+                android:inputType="textVisiblePassword"
+                android:singleLine="true" />
+
+            <CheckBox
+                android:id="@+id/cbAutoRecord"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:buttonTint="@color/accent_cyan"
+                android:text="开机后台自动记录行程（前台服务，通知栏常驻）"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+        </LinearLayout>
 
         <TextView
             style="@style/FormLabel"

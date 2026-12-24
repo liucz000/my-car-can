@@ -9,8 +9,10 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.cs55.monitor.push.PushConfig;
+import com.cs55.monitor.trip.TripConfig;
+import com.cs55.monitor.trip.TripService;
 
-/** 定位推送配置页：高德 / 和风 Key、企业微信 webhook、卡片模板、自动行程开关。 */
+/** 设置页：云端行程轨迹（Cloudflare Worker）+ 定位推送（高德 / 和风 Key、企业微信 webhook、模板）。 */
 public final class PushSettingsActivity extends Activity {
 
     @Override
@@ -26,6 +28,14 @@ public final class PushSettingsActivity extends Activity {
         final CheckBox cbAutoTrip = findViewById(R.id.cbAutoTrip);
         final EditText etNews = findViewById(R.id.etNewsTemplate);
         final EditText etMarkdown = findViewById(R.id.etMarkdownTemplate);
+        final TripConfig tripCfg = new TripConfig(this);
+        final EditText etWorkerUrl = findViewById(R.id.etTripWorkerUrl);
+        final EditText etTripToken = findViewById(R.id.etTripToken);
+        final CheckBox cbAutoRecord = findViewById(R.id.cbAutoRecord);
+
+        etWorkerUrl.setText(tripCfg.getWorkerUrl());
+        etTripToken.setText(tripCfg.getToken());
+        cbAutoRecord.setChecked(tripCfg.isAutoRecord());
 
         etAmap.setText(cfg.getAmapKey());
         etQweather.setText(cfg.getQweatherKey());
@@ -47,6 +57,15 @@ public final class PushSettingsActivity extends Activity {
                 cfg.setNewsTemplate(news.trim().isEmpty() ? PushConfig.DEFAULT_NEWS : news);
                 String md = etMarkdown.getText().toString();
                 cfg.setMarkdownTemplate(md.trim().isEmpty() ? PushConfig.DEFAULT_MARKDOWN : md);
+                tripCfg.setWorkerUrl(etWorkerUrl.getText().toString());
+                tripCfg.setToken(etTripToken.getText().toString());
+                boolean autoRecord = cbAutoRecord.isChecked();
+                tripCfg.setAutoRecord(autoRecord);
+                if (autoRecord) {
+                    TripService.start(PushSettingsActivity.this);
+                } else {
+                    TripService.stop(PushSettingsActivity.this);
+                }
                 Toast.makeText(PushSettingsActivity.this, "已保存", Toast.LENGTH_SHORT).show();
                 finish();
             }

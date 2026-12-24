@@ -11,13 +11,18 @@
 - 车机系统：Android 10（API 29）
 - 应用类型：只读车辆信息展示，**不下发任何控制/写入指令**
 - 运行方式：使用 `android.uid.system` + 车机 platform 签名安装
-- 当前显示（v1.7）：
+- 当前显示（v1.8）：
   - 2019 款长安 CS55 俯视车模：车门 / 前舱盖 / 后备箱状态与四轮胎压 / 胎温直接标注在车模对应位置
   - 瞬时油耗 / 单程油耗（原始值目前为 0，见后文）
   - 行车里程（已修复为 `raw / 10`，单位 km）
   - 方向盘角度（MainServer module 0 code 41）
   - 定位推送：当前位置地址 + 企业微信机器人卡片（移植自 CarTripNotifier）
   - 全量 `updateCode` 调试流覆盖层
+
+> **v1.8 变更**
+> - 新增行程记录与轨迹云端同步：`com.cs55.monitor.trip`（`TripService` / `TripStore` / `TripUploader` / `PolylineCodec` / `TripConfig` / `TripState` / `BootReceiver`）。独立于企业微信推送，按 GPS 速度自动判定行程，每约 5s 或 ≥20m 采一点写本地 SQLite（`trips.db`），每 30s 及行程结束时上传到 Cloudflare Worker（`worker/`，Workers + D1），轨迹以 GCJ-02 的 Google Encoded Polyline 存储，供 4G-Car 手机 App 拉取列表与轨迹。
+> - 后台开机自启：新增 `BOOT_COMPLETED` / `MY_PACKAGE_REPLACED` / `QUICKBOOT_POWERON` 接收器 `BootReceiver`，开机后自动拉起 `TripService` 前台服务（`foregroundServiceType=location`，低优先级常驻通知）；设置页新增「云端行程轨迹」配置（Worker 地址、设备 Token、开机自动记录开关），App 打开时也会自动请求「始终允许」定位权限并兜底启动服务。
+> - 首页定位卡状态行追加 `轨迹 已同步 / 待同步 N 段 / 行程中 x.x km / 仅记录本地`。版本 1.8(9)。
 
 > **v1.7 变更**
 > - 主界面改为横屏两列 Bento 深色卡片布局（`screenOrientation=sensorLandscape`），删除顶部标题栏与连接状态胶囊，连接状态移入底部调试横条。
@@ -156,16 +161,16 @@
 ```text
 Cs55Monitor/
 ├── .github/workflows/build-release.yml   # GitHub Actions 构建+签名+artifact
-├── app/build.gradle                      # compileSdk 30, min/target 29, version 1.7(8)
+├── app/build.gradle                      # compileSdk 30, min/target 29, version 1.8(9)
 ├── app/src/main/AndroidManifest.xml      # sharedUserId=android.uid.system + 定位/前台服务权限
 ├── app/src/main/java/com/cs55/monitor/
 │   ├── MainActivity.java                 # UI、定位推送面板、调试覆盖层、状态渲染
-│   ├── PushSettingsActivity.java         # 定位推送设置页（Key / webhook / 模板 / 自动行程）
+│   ├── PushSettingsActivity.java         # 设置页（云端行程、Key / webhook / 模板 / 自动行程）
 │   ├── CanbusClient.java                 # 绑定 MainServer，module 7 + module 0 注册/回调/重连
 │   ├── Cs55Protocol.java                 # 0439 code 定义、换算、Snapshot、调试标签
 │   ├── CarStatusView.java                # 自绘 CS55 俯视车模 + 车门状态 + 四轮胎压/胎温
 │   ├── SteeringGaugeView.java            # 自绘方向盘角度表盘（旋转方向盘 + 滑轨）
-│   └── push/                             # 定位推送模块（Java 移植自 CarTripNotifier）
+│   ├── push/                             # 定位推送模块（Java 移植自 CarTripNotifier）
 │       ├── PushConfig.java               # SharedPreferences：高德/和风 Key、webhook、模板、开关
 │       ├── LocationFix.java / AddressInfo.java / LiveState.java
 │       ├── GeoTransform.java             # WGS84 → GCJ-02
@@ -177,6 +182,14 @@ Cs55Monitor/
 │       ├── Outbox.java                   # 落盘离线队列、幂等、指数退避
 │       ├── PushCards.java                # 占位符取值（当前位置 / 出发 / 停车）
 │       └── LocationPushService.java      # 定位推送前台服务
+│   └── trip/                             # 行程记录与 Cloudflare 轨迹同步（v1.8）
+│       ├── TripService.java              # 行程记录前台服务（开机自启，GPS 速度状态机 + 采点 + 定时上传）
+│       ├── TripStore.java                # SQLite（trips.db）：trips 表 + points 表（WGS84）
+│       ├── TripUploader.java             # POST {worker}/api/trips（Bearer Token）
+│       ├── PolylineCodec.java            # Google Encoded Polyline 编码（精度 1e5）
+│       ├── TripConfig.java               # SharedPreferences：worker_url / token / auto_record
+│       ├── TripState.java                # 行程服务实时状态（首页状态行读取）
+│       └── BootReceiver.java             # BOOT_COMPLETED 等广播 → 后台拉起 TripService
 ├── app/src/main/java/com/syu/ipc/        # 兼容 MainServer 的 AIDL 接口副本
 │   ├── IRemoteToolkit.java
 │   ├── IRemoteModule.java
@@ -190,6 +203,11 @@ Cs55Monitor/
 ├── signing/
 │   ├── platform.pk8                      # 公版 platform 私钥
 │   └── platform.x509.pem                 # 公版 platform 证书
+├── worker/                               # Cloudflare Workers + D1 行程后端
+│   ├── src/index.js                      # Worker 路由：/api/health、/api/trips、/api/trips/:id
+│   ├── schema.sql                        # D1 建表（trips）
+│   ├── wrangler.toml                     # Worker / D1 绑定配置
+│   └── README.md                         # 部署步骤、接口说明、curl 自测、手机端对接
 └── README.md
 ```
 
@@ -311,6 +329,17 @@ adb logcat -s CS55_DEBUG
 - 设置页：高德 Key（必填）、和风 Key（可选）、企业微信 webhook（https）、News/Markdown 选择、模板编辑、自动行程开关（默认开）。
 - 权限：`INTERNET`、`ACCESS_FINE_LOCATION`、`ACCESS_COARSE_LOCATION`、`FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_LOCATION`、`POST_NOTIFICATIONS`；Android 10 首次点「启动推送」会弹定位授权。
 
+### 3.9 行程记录与云端同步（v1.8）
+
+- **服务**：`TripService`（location 类型前台服务，通知渠道 `trip_record`，常驻低优先级通知），独立于企业微信 `LocationPushService`；两者可同时运行。
+- **行程判定**：与推送服务同一套 GPS 速度状态机——速度 ≥15km/h 持续 10s 出发，<3km/h 持续 120s 停车；行程中超过 10 分钟没有新定位也会自动收尾（地库/断电场景）。服务异常退出后重启时 `TripStore.closeOrphanOngoing()` 会把遗留的未收尾行程补上 `end_ts`。
+- **采点**：精度 ≤120m 才落点；距上一点 ≥4.5s 或 ≥20m 才记录；短时位移超出速度积分合理范围（跳点）丢弃；里程积分与推送服务一致（速度积分 + 200km/h 上限 + 跳点过滤）。点以 WGS84 存入 `points(trip_id, seq, lat, lon, ts, speed)`。
+- **上传**：行程有变化（新点 / 收尾 / 补起终点地址）就把 `trips.synced` 置 0；每 30s 和行程结束时按 `start_ts ASC` 取最多 5 条待同步行程，转 GCJ-02 → `PolylineCodec` 编码 → `POST {workerUrl}/api/trips`（`Authorization: Bearer {token}`，10s/15s 超时）；成功 markSynced，失败保留待下次重试。未配置 Worker 地址/Token 时只本地记录。
+- **地址**：行程开始/结束时复用 `AddressResolver`（高德为主、和风兜底，配置在 `cs55_push` 里；未配 Key 则地址留空）。
+- **开机自启**：`BootReceiver` 监听 `BOOT_COMPLETED`、`MY_PACKAGE_REPLACED`、`QUICKBOOT_POWERON`，若 `TripConfig.isAutoRecord()` 为真则 `startForegroundService(TripService)`；`MainActivity.onStart` 也会兜底启动，并在首次运行时请求「始终允许」定位（`ACCESS_FINE_LOCATION` + `ACCESS_BACKGROUND_LOCATION`）。开关关闭时设置页保存会停掉服务。
+- **设置项**：`PushSettingsActivity` 顶部「云端行程轨迹 · Cloudflare Workers」卡片：Worker 地址、设备 Token、开机后台自动记录（保存即生效）。
+- **Worker 接口**（详见 `worker/README.md`）：`GET /api/health`；`POST /api/trips`（upsert）；`GET /api/trips?limit=&before=&device=`（列表不含 polyline）；`GET /api/trips/:id`（含 polyline）；`DELETE /api/trips/:id`。D1 表 `trips`（`worker/schema.sql`）。
+
 ---
 
 ## 4. 构建与签名
@@ -324,7 +353,7 @@ adb logcat -s CS55_DEBUG
 - minSdk / targetSdk：**29 / 29**（Android 10）
 - applicationId：`com.cs55.monitor`
 - versionCode：7
-- versionName：1.7
+- versionName：1.8
 - 无第三方依赖（无 AndroidX）
 
 ### 4.2 GitHub Actions 工作流
@@ -490,6 +519,9 @@ v1.6 已删除 `Cs55Protocol` 中的 `U_RPM` / `U_WATER_TEMP` / `U_TURBO_PRESSUR
 - [x] 全量 `0~213` 调试流
 - [x] 电压占位（v1.6 已移除）
 - [x] v1.7 Bento UI / CS55 俯视车模（待在车机验证不同屏幕密度下的显示效果）
+- [x] v1.8 行程记录 + Cloudflare Worker 同步代码完成（待部署 Worker、车机实车验证行程判定与上传）
+- [ ] 车机实车：开机广播是否正常拉起 TripService（部分定制 ROM 需在车机设置里允许自启）
+- [ ] 车机实车：Android 10 后台定位权限授予后，熄屏/后台能否持续收到 GPS 点
 - [x] 方向盘角度（MAIN module 0 code 41，待实车确认）
 - [ ] 电压是否为真实 12V 电瓶值
 - [ ] 方向盘角度直行 RAW 中心
