@@ -61,6 +61,9 @@ public final class Cs55Protocol {
     public static final int U_RPM = -1;
     public static final int U_WATER_TEMP = -1;
     public static final int U_TURBO_PRESSURE = -1;
+    // 油量：0439 回调与日志都没有油量/剩余油量数据码，先保留可配置槽位。
+    // 后续通过 OBD PID 2F 或原始 CAN 拿到数据后，把这里改成对应 code 即可点亮。
+    public static final int U_FUEL_LEVEL = -1;
 
     // 0439 协议的原 UI 未展示 99/101 的油耗换算，这里暂按 0.1 L/100km 估算。
     // 实车与仪表对比后：若原始值已是 L/100km，把系数改为 1.0f。
@@ -289,6 +292,23 @@ public final class Cs55Protocol {
         } catch (Throwable ignored) {
         }
         return 40;
+    }
+
+    public static String fuelLevelValueText(Snapshot s) {
+        if (U_FUEL_LEVEL < 0 || !s.seen(U_FUEL_LEVEL)) {
+            return "--";
+        }
+        return String.valueOf(s.value(U_FUEL_LEVEL));
+    }
+
+    public static String fuelLevelRawText(Snapshot s) {
+        if (U_FUEL_LEVEL < 0) {
+            return "0439 未上报油量 · 需 OBD/CAN";
+        }
+        if (!s.seen(U_FUEL_LEVEL)) {
+            return "等待油量数据";
+        }
+        return "RAW " + s.value(U_FUEL_LEVEL) + " · 待实车校准";
     }
 
     public static String formatUnsupported(Snapshot s, int code, String unit) {

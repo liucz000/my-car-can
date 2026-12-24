@@ -41,6 +41,8 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
     private TextView tvVoltageRaw;
     private TextView tvSteeringAngle;
     private TextView tvSteeringRaw;
+    private TextView tvFuelLevel;
+    private TextView tvFuelLevelRaw;
     private TextView tvDebug;
     private int batteryVoltageMv = -1;
 
@@ -131,6 +133,8 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
         tvVoltageRaw = findViewById(R.id.tvVoltageRaw);
         tvSteeringAngle = findViewById(R.id.tvSteeringAngle);
         tvSteeringRaw = findViewById(R.id.tvSteeringRaw);
+        tvFuelLevel = findViewById(R.id.tvFuelLevel);
+        tvFuelLevelRaw = findViewById(R.id.tvFuelLevelRaw);
         tvDebug = findViewById(R.id.tvDebug);
 
         doorDiagram = findViewById(R.id.doorDiagram);
@@ -277,6 +281,8 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
                 s.steeringSeen, s.steeringRaw));
         tvSteeringRaw.setText(Cs55Protocol.steeringRawText(
                 s.steeringSeen, s.steeringRaw));
+        tvFuelLevel.setText(Cs55Protocol.fuelLevelValueText(s));
+        tvFuelLevelRaw.setText(Cs55Protocol.fuelLevelRawText(s));
 
         boolean rpmDefined = Cs55Protocol.U_RPM >= 0;
         gaugeRpm.setReading(
