@@ -161,7 +161,7 @@
                     android:layout_height="276dp" />
             </FrameLayout>
 
-            <!-- 03 车辆状态 -->
+            <!-- 03 转向（唯一能读到的车辆状态量：MAIN module code 41） -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -180,7 +180,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginLeft="8dp"
-                    android:text="/ 车辆状态 VEHICLE" />
+                    android:text="/ 转向 STEERING" />
             </LinearLayout>
 
             <LinearLayout
@@ -188,67 +188,11 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                android:baselineAligned="false"
-                android:orientation="horizontal">
+                android:orientation="vertical">
 
                 <LinearLayout
-                    android:layout_width="0dp"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:minHeight="126dp"
-                    android:background="@drawable/bg_panel"
-                    android:orientation="vertical"
-                    android:padding="16dp">
-
-                    <TextView
-                        style="@style/StatLabel"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="电瓶电压 / VOLTAGE" />
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:gravity="bottom"
-                        android:orientation="horizontal">
-
-                        <TextView
-                            android:id="@+id/tvVoltage"
-                            style="@style/StatValue"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="--"
-                            android:textSize="36sp" />
-
-                        <TextView
-                            style="@style/StatUnit"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginLeft="6dp"
-                            android:layout_marginBottom="6dp"
-                            android:text="V" />
-                    </LinearLayout>
-
-                    <TextView
-                        android:id="@+id/tvVoltageRaw"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
-                        android:fontFamily="monospace"
-                        android:text="等待系统电池电压"
-                        android:textColor="@color/text_muted"
-                        android:textSize="10sp" />
-                </LinearLayout>
-
-                <Space
-                    android:layout_width="8dp"
-                    android:layout_height="1dp" />
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
                     android:minHeight="126dp"
                     android:background="@drawable/bg_panel"
                     android:orientation="vertical"
@@ -293,60 +237,6 @@
                         android:text="等待 MAIN module code 41"
                         android:textColor="@color/text_muted"
                         android:textSize="10sp" />
-                </LinearLayout>
-
-                <Space
-                    android:layout_width="8dp"
-                    android:layout_height="1dp" />
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:minHeight="126dp"
-                    android:background="@drawable/bg_panel"
-                    android:orientation="vertical"
-                    android:padding="16dp">
-
-                    <TextView
-                        style="@style/StatLabel"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="油量 / FUEL" />
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:gravity="bottom"
-                        android:orientation="horizontal">
-
-                        <TextView
-                            android:id="@+id/tvFuelLevel"
-                            style="@style/StatValue"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="--"
-                            android:textSize="36sp" />
-
-                        <TextView
-                            style="@style/StatUnit"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginLeft="5dp"
-                            android:layout_marginBottom="6dp"
-                            android:text="%" />
-                    </LinearLayout>
-
-                    <TextView
-                        android:id="@+id/tvFuelLevelRaw"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
-                        android:fontFamily="monospace"
-                        android:text="0439 未上报油量 · 需 OBD/CAN"
-                        android:textColor="@color/text_muted"
-                        android:textSize="9.5sp" />
                 </LinearLayout>
             </LinearLayout>
 
@@ -539,7 +429,7 @@
                 </LinearLayout>
             </LinearLayout>
 
-            <!-- 05 发动机 -->
+            <!-- 05 定位推送 -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -558,53 +448,123 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginLeft="8dp"
-                    android:text="/ 发动机 ENGINE" />
+                    android:text="/ 定位推送 LOCATION" />
             </LinearLayout>
 
             <LinearLayout
-                android:id="@+id/panelEngine"
+                android:id="@+id/panelLocation"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                android:baselineAligned="false"
-                android:orientation="horizontal">
+                android:background="@drawable/bg_panel"
+                android:orientation="vertical"
+                android:padding="16dp">
 
-                <com.cs55.monitor.GaugeView
-                    android:id="@+id/gaugeRpm"
-                    android:layout_width="0dp"
-                    android:layout_height="196dp"
-                    android:layout_weight="1" />
+                <TextView
+                    style="@style/StatLabel"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="当前位置 / LOCATION" />
 
-                <Space
-                    android:layout_width="8dp"
-                    android:layout_height="1dp" />
+                <TextView
+                    android:id="@+id/tvLocAddress"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:fontFamily="sans-serif-condensed"
+                    android:text="等待定位..."
+                    android:textColor="@color/text_primary"
+                    android:textSize="22sp"
+                    android:textStyle="bold" />
 
-                <com.cs55.monitor.GaugeView
-                    android:id="@+id/gaugeWater"
-                    android:layout_width="0dp"
-                    android:layout_height="196dp"
-                    android:layout_weight="1" />
+                <TextView
+                    android:id="@+id/tvLocDetail"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="未启动定位推送服务"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp" />
 
-                <Space
-                    android:layout_width="8dp"
-                    android:layout_height="1dp" />
+                <TextView
+                    android:id="@+id/tvLocCoords"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:fontFamily="monospace"
+                    android:text="—"
+                    android:textColor="@color/text_muted"
+                    android:textSize="10sp" />
 
-                <com.cs55.monitor.GaugeView
-                    android:id="@+id/gaugeTurbo"
-                    android:layout_width="0dp"
-                    android:layout_height="196dp"
-                    android:layout_weight="1" />
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginTop="12dp"
+                    android:background="#18262E" />
+
+                <TextView
+                    android:id="@+id/tvLocStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:fontFamily="monospace"
+                    android:lineSpacingExtra="2dp"
+                    android:text="服务：未启动 · 待发送 0 条 · 行程空闲"
+                    android:textColor="@color/text_muted"
+                    android:textSize="10sp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/btnLocStart"
+                        style="@style/DebugAction"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:gravity="center"
+                        android:text="启动推送" />
+
+                    <TextView
+                        android:id="@+id/btnLocStop"
+                        style="@style/DebugAction"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginLeft="8dp"
+                        android:layout_weight="1"
+                        android:gravity="center"
+                        android:text="停止推送" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/btnLocPush"
+                        style="@style/DebugAction"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:gravity="center"
+                        android:text="立即推送" />
+
+                    <TextView
+                        android:id="@+id/btnLocSettings"
+                        style="@style/DebugAction"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginLeft="8dp"
+                        android:layout_weight="1"
+                        android:gravity="center"
+                        android:text="推送设置" />
+                </LinearLayout>
             </LinearLayout>
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="9dp"
-                android:fontFamily="sans-serif"
-                android:text="提示：转速 / 水温 / 涡轮压力在 RZC 0439 协议中未定义数据码，当前为占位仪表；接入额外 OBD 或新协议后可直接点亮。"
-                android:lineSpacingExtra="2dp"
-                android:textColor="#8C7A5E"
-                android:textSize="10sp" />
 
             <!-- 调试信息 -->
             <LinearLayout
