@@ -3,6 +3,13 @@
     package="com.cs55.monitor"
     android:sharedUserId="android.uid.system">
 
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application
         android:allowBackup="false"
         android:label="@string/app_name"
@@ -16,6 +23,16 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".PushSettingsActivity"
+            android:exported="false"
+            android:label="定位推送设置" />
+
+        <service
+            android:name=".push.LocationPushService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
     </application>
 
 </manifest>

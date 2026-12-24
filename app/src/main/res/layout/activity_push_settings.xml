@@ -1,0 +1,179 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg_cockpit"
+    android:fillViewport="true"
+    android:scrollbars="none">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingLeft="20dp"
+        android:paddingTop="22dp"
+        android:paddingRight="20dp"
+        android:paddingBottom="28dp">
+
+        <TextView
+            style="@style/Eyebrow"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="LOCATION PUSH / SETTINGS" />
+
+        <TextView
+            style="@style/ScreenTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:text="定位推送设置"
+            android:textSize="28sp" />
+
+        <TextView
+            style="@style/Subtitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="定位 → 高德逆地理（和风兜底）→ 企业微信机器人卡片。Key 与 webhook 只保存在本机。"
+            android:lineSpacingExtra="2dp" />
+
+        <TextView
+            style="@style/FormLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="高德 Web 服务 Key（逆地理，必填）" />
+
+        <EditText
+            android:id="@+id/etAmapKey"
+            style="@style/FormInput"
+            android:hint="在高德开放平台创建「Web 服务」类型 Key"
+            android:inputType="text"
+            android:singleLine="true" />
+
+        <TextView
+            style="@style/FormLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="和风天气 GeoAPI Key（可选，兜底）" />
+
+        <EditText
+            android:id="@+id/etQweatherKey"
+            style="@style/FormInput"
+            android:hint="没有可留空"
+            android:inputType="text"
+            android:singleLine="true" />
+
+        <TextView
+            style="@style/FormLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="企业微信机器人 webhook" />
+
+        <EditText
+            android:id="@+id/etWebhook"
+            style="@style/FormInput"
+            android:hint="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..."
+            android:inputType="textUri"
+            android:singleLine="true" />
+
+        <CheckBox
+            android:id="@+id/cbNews"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:buttonTint="@color/accent_cyan"
+            android:text="使用 News 卡片（不勾选用 Markdown 卡片）"
+            android:textColor="@color/text_secondary"
+            android:textSize="13sp" />
+
+        <CheckBox
+            android:id="@+id/cbAutoTrip"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:buttonTint="@color/accent_cyan"
+            android:text="自动行程推送（GPS 速度 ≥15km/h 10 秒算出发，&lt;3km/h 120 秒算停车）"
+            android:textColor="@color/text_secondary"
+            android:textSize="13sp" />
+
+        <TextView
+            style="@style/FormLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:text="可用占位符" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:fontFamily="monospace"
+            android:lineSpacingExtra="2dp"
+            android:text="{标题} {描述} {地址} {道路} {下条道路} {poi} {坐标} {精度} {距离} {时长} {时间} {链接} {图片} {行程号}"
+            android:textColor="@color/text_muted"
+            android:textSize="10sp" />
+
+        <TextView
+            style="@style/FormLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="News 模板（整段 JSON body）" />
+
+        <EditText
+            android:id="@+id/etNewsTemplate"
+            style="@style/FormInput"
+            android:fontFamily="monospace"
+            android:gravity="top"
+            android:inputType="textMultiLine"
+            android:minLines="4"
+            android:textColor="@color/text_secondary"
+            android:textSize="10sp" />
+
+        <TextView
+            style="@style/FormLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="Markdown 模板（整段 JSON body）" />
+
+        <EditText
+            android:id="@+id/etMarkdownTemplate"
+            style="@style/FormInput"
+            android:fontFamily="monospace"
+            android:gravity="top"
+            android:inputType="textMultiLine"
+            android:minLines="4"
+            android:textColor="@color/text_secondary"
+            android:textSize="10sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/btnResetTemplates"
+                style="@style/DebugAction"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:text="恢复默认模板" />
+
+            <TextView
+                android:id="@+id/btnSavePush"
+                style="@style/DebugAction"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="8dp"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:text="保存设置" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>
