@@ -1,0 +1,37 @@
+name: Import v1.8 trip sync overlay
+
+on:
+  push:
+    branches: [v18-import]
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Download and verify overlay
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --connect-timeout 20 -o /tmp/overlay.tar.gz "https://aka.doubaocdn.com/s/EQZLwq0JL0"
+          ACT="$(sha256sum /tmp/overlay.tar.gz | awk '{print $1}')"
+          echo "overlay sha256=$ACT"
+          test "$ACT" = "093829f534d67de666033ab044e2d2c03c776f2a16a0dfbd5afb2e7b5197dd00"
+          tar -xzf /tmp/overlay.tar.gz -C .
+
+      - name: Commit and push to main
+        run: |
+          set -euo pipefail
+          git add -A
+          git status --short
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "v1.8: trip recorder with boot auto-start + Cloudflare Worker/D1 track sync"
+          git push origin HEAD:main
