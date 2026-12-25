@@ -8,6 +8,8 @@
  *   GET    /api/trips?limit=&before=&device=    行程列表（按出发时间倒序，不含 polyline）
  *   GET    /api/trips/:id                       单条行程详情（含 polyline）
  *   DELETE /api/trips/:id                       删除一条行程
+ *   POST   /api/live                            上报一条实时位置（主推送通道）
+ *   GET    /api/live?device=                    读取设备最近位置
  *
  * polyline 为 GCJ-02 坐标的 Google Encoded Polyline（精度 1e5），
  * 4G-Car 手机端用高德 / 腾讯地图 SDK 直接解码即可绘制。
@@ -176,6 +178,71 @@ async function handleGet(env, id) {
   return json({ ok: true, trip: rowToTrip(row, true) });
 }
 
+// ---------------- 实时位置（主推送通道） ----------------
+
+async function handleLivePost(request, env) {
+  let body;
+  try {
+    body = await request.json();
+  } catch (e) {
+    return fail(400, "invalid json");
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return fail(400, "invalid body");
+  }
+
+  const lat = parseNumField(body.lat, -90, 90);
+  const lon = parseNumField(body.lon, -180, 180);
+  if (lat === null || lon === null) return fail(400, "invalid lat/lon");
+
+  const ts = parseIntField(body.ts === undefined ? Math.floor(Date.now() / 1000) : body.ts, 946684800, 4102444800);
+  if (ts === null) return fail(400, "invalid ts");
+
+  const deviceId = parseStrField(body.deviceId, 64) || "cs55-headunit";
+  const kind = parseStrField(body.kind, 32);
+  const addr = parseStrField(body.addr, 300);
+  const note = parseStrField(body.note, 200);
+  if (kind === null || addr === null || note === null) return fail(400, "invalid text field");
+
+  const acc = body.acc === undefined || body.acc === null ? null : parseNumField(body.acc, 0, 100000);
+  const speed = body.speed === undefined || body.speed === null ? null : parseNumField(body.speed, 0, 500);
+
+  const now = Math.floor(Date.now() / 1000);
+  await env.DB.prepare(
+    "INSERT INTO live (device_id, lat, lon, ts, acc, speed, addr, kind, note, updated_at) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+      "ON CONFLICT(device_id) DO UPDATE SET " +
+      "lat = excluded.lat, lon = excluded.lon, ts = excluded.ts, acc = excluded.acc, " +
+      "speed = excluded.speed, addr = excluded.addr, kind = excluded.kind, " +
+      "note = excluded.note, updated_at = excluded.updated_at"
+  )
+    .bind(deviceId, lat, lon, ts, acc, speed, addr, kind, note, now)
+    .run();
+
+  return json({ ok: true, deviceId, ts, updatedAt: now });
+}
+
+async function handleLiveGet(env, url) {
+  const device = url.searchParams.get("device") || "cs55-headunit";
+  const row = await env.DB.prepare("SELECT * FROM live WHERE device_id = ?").bind(device).first();
+  if (!row) return json({ ok: true, live: null });
+  return json({
+    ok: true,
+    live: {
+      deviceId: row.device_id,
+      lat: row.lat,
+      lon: row.lon,
+      ts: row.ts,
+      acc: row.acc,
+      speed: row.speed,
+      addr: row.addr || "",
+      kind: row.kind || "",
+      note: row.note || "",
+      updatedAt: row.updated_at,
+    },
+  });
+}
+
 async function handleDelete(env, id) {
   const res = await env.DB.prepare("DELETE FROM trips WHERE id = ?").bind(id).run();
   const changes = res && res.meta && typeof res.meta.changes === "number" ? res.meta.changes : 0;
@@ -208,6 +275,11 @@ export default {
     if (!authorized(request, env)) return fail(401, "unauthorized");
 
     try {
+      if (path === "/api/live") {
+        if (request.method === "POST") return await handleLivePost(request, env);
+        if (request.method === "GET") return await handleLiveGet(env, url);
+        return fail(405, "method not allowed");
+      }
       if (path === "/api/trips") {
         if (request.method === "POST") return await handleUpsert(request, env);
         if (request.method === "GET") return await handleList(env, url);
