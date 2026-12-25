@@ -16,6 +16,7 @@ import android.os.SystemClock;
 import android.util.Log;
 
 import com.cs55.monitor.MainActivity;
+import com.cs55.monitor.trip.TripConfig;
 
 import java.io.File;
 import java.util.Map;
@@ -27,7 +28,8 @@ import java.util.concurrent.Executors;
  * 定位推送前台服务（location 类型）。
  *
  * 定位线：GPS + 网络定位 -> 选点 -> WGS84→GCJ-02 -> 高德逆地理（和风兜底） -> LiveState
- * 推送线：出发 / 停车 / 立即推送 -> 渲染企业微信模板 -> Outbox（落盘+退避重试）-> 企业微信机器人
+ * 推送线（主）：定位心跳 / 出发 / 停车 / 立即推送 -> Cloudflare Worker /api/live（结构化，手机端可查）
+ * 推送线（备）：主通道失败时才走企业微信机器人，模板渲染 -> Outbox（落盘+退避重试）-> 企业微信
  *
  * 说明：原 CarTripNotifier 用转速（CAN）判定点火/熄火；本车 0439 协议没有转速，
  * 因此改为用 GPS 速度判定行程：速度 ≥ 15km/h 持续 10 秒算出发，< 3km/h 持续 120 秒算停车。
@@ -53,7 +55,9 @@ public final class LocationPushService extends Service {
     private PushConfig config;
     private AddressResolver resolver;
     private Outbox outbox;
+    private LiveUploader liveUploader;
     private LocationEngine locationEngine;
+    private long lastLiveHeartbeat = 0L;
 
     private long lastOutboxFlush = 0L;
     private long lastAddrAttempt = 0L;
@@ -120,6 +124,15 @@ public final class LocationPushService extends Service {
 
             updateTrip(fix, now);
 
+            // 云端位置心跳：行驶中 30 秒一次，静止 5 分钟一次（主推送通道）
+            if (fix != null && (now - fix.elapsedMs) <= 15_000L) {
+                long interval = (lastSpeedMps >= 0f && lastSpeedMps * 3.6 >= 3.0) ? 30_000L : 300_000L;
+                if (now - lastLiveHeartbeat > interval) {
+                    lastLiveHeartbeat = now;
+                    pushHeartbeat();
+                }
+            }
+
             // 离线队列每 15 秒尝试一次
             if (now - lastOutboxFlush > 15_000L) {
                 lastOutboxFlush = now;
@@ -166,6 +179,7 @@ public final class LocationPushService extends Service {
         super.onCreate();
         config = new PushConfig(this);
         resolver = new AddressResolver(config);
+        liveUploader = new LiveUploader(new TripConfig(this));
         final WeComBot bot = new WeComBot(config);
         outbox = new Outbox(new File(getFilesDir(), "outbox.json"), new Outbox.Sender() {
             @Override
@@ -300,7 +314,7 @@ public final class LocationPushService extends Service {
                     state.lastAddress = addr;
                 }
                 Map<String, String> values = PushCards.startValues(id, addr, wall);
-                dispatch(id + ":start", values);
+                dispatch(id + ":start", "start", values);
             }
         });
     }
@@ -328,7 +342,7 @@ public final class LocationPushService extends Service {
                     state.lastAddress = addr;
                 }
                 Map<String, String> values = PushCards.stopValues(id, addr, distanceKm, durationSec, wall);
-                dispatch(id + ":stop", values);
+                dispatch(id + ":stop", "stop", values);
             }
         });
     }
@@ -382,14 +396,50 @@ public final class LocationPushService extends Service {
                     state.lastAddress = addr;
                 }
                 Map<String, String> values = PushCards.locationValues(addr, fix, wall);
-                dispatch("now:" + wall, values);
+                dispatch("now:" + wall, "now", values);
             }
         });
     }
 
-    /** 在 ioExec 线程执行：渲染模板 -> 入队 -> 尝试发送。 */
-    private void dispatch(String messageId, Map<String, String> values) {
+    /** 心跳：只走云端，失败不打扰用户、不落到企业微信。 */
+    private void pushHeartbeat() {
+        ioExec.execute(new Runnable() {
+            @Override
+            public void run() {
+                if (!liveUploader.isConfigured()) {
+                    return;
+                }
+                LiveUploader.Result r = liveUploader.post(state.lastFix, state.lastAddress, "heartbeat", "");
+                if (r.ok) {
+                    state.lastEvent = "云端位置已更新";
+                    state.lastError = "";
+                } else {
+                    state.lastError = "云端位置上报失败：" + r.message;
+                }
+            }
+        });
+    }
+
+    /**
+     * 事件推送：先走云端（主），失败再落企业微信 webhook（备），最后进离线队列。
+     * 在 ioExec 线程执行。
+     */
+    private void dispatch(String messageId, String kind, Map<String, String> values) {
         String body = TemplateRenderer.render(config.activeTemplate(), values);
+        String label = kindLabel(kind);
+
+        if (liveUploader.isConfigured()) {
+            LiveUploader.Result r = liveUploader.post(state.lastFix, state.lastAddress, kind, body);
+            if (r.ok) {
+                state.lastEvent = label + " · 已推送云端";
+                state.lastError = "";
+                state.pendingMessages = outbox.pendingCount();
+                return;
+            }
+            state.lastError = "云端推送失败：" + r.message;
+        }
+
+        // 备用通道：企业微信机器人
         outbox.enqueue(messageId, body);
         state.pendingMessages = outbox.pendingCount();
         int sent = 0;
@@ -400,23 +450,35 @@ public final class LocationPushService extends Service {
         }
         state.pendingMessages = outbox.pendingCount();
         if (sent > 0) {
-            state.lastEvent = "卡片已推送";
+            state.lastEvent = label + " · 已推送企业微信（备用）";
             state.lastError = "";
         } else if (outbox.pendingCount() > 0) {
-            state.lastEvent = "卡片已入离线队列";
             String url = config.getWebhookUrl();
             if (url == null || url.isEmpty()) {
-                state.lastError = "未配置企业微信 webhook，消息暂存本地";
+                state.lastError = "云端推送失败，且未配置企业微信 webhook，消息已存本地队列";
             } else if (state.lastError == null || state.lastError.isEmpty()) {
-                state.lastError = "推送失败，已进入离线队列（稍后自动重试）";
+                state.lastError = "主备通道均失败，已进入离线队列（稍后自动重试）";
             }
         }
+    }
+
+    private static String kindLabel(String kind) {
+        if ("start".equals(kind)) {
+            return "出发";
+        }
+        if ("stop".equals(kind)) {
+            return "停车";
+        }
+        if ("now".equals(kind)) {
+            return "立即推送";
+        }
+        return "定位";
     }
 
     // ---------------- 前台通知 ----------------
 
     private void startForegroundCompat() {
-        Notification n = buildNotification("定位与推送监听中");
+        Notification n = buildNotification("定位推送监听中 · 云端为主");
         startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
         lastNotifyUpdate = SystemClock.elapsedRealtime();
     }
