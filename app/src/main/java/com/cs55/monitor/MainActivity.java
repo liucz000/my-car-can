@@ -22,6 +22,7 @@ import com.cs55.monitor.push.AddressInfo;
 import com.cs55.monitor.push.LiveState;
 import com.cs55.monitor.push.LocationFix;
 import com.cs55.monitor.push.LocationPushService;
+import com.cs55.monitor.push.PushConfig;
 import com.cs55.monitor.trip.TripConfig;
 import com.cs55.monitor.trip.TripService;
 import com.cs55.monitor.trip.TripState;
@@ -102,6 +103,7 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
         resetDebugLog(false);
         client.start();
         ensureTripService();
+        ensurePushService();
         uiHandler.removeCallbacks(locationRefresh);
         uiHandler.post(locationRefresh);
     }
@@ -205,6 +207,21 @@ public class MainActivity extends Activity implements CanbusClient.Listener {
                 Manifest.permission.ACCESS_BACKGROUND_LOCATION
         }, REQ_LOCATION);
         return false;
+    }
+
+    /** 自动拉起定位推送（主通道为云端）：开着开关且已授权时，不必再手动点「启动推送」。 */
+    private void ensurePushService() {
+        PushConfig cfg = new PushConfig(this);
+        if (!cfg.isAutoPush()) {
+            return;
+        }
+        if (com.cs55.monitor.push.LiveState.get().serviceRunning) {
+            return;
+        }
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        LocationPushService.start(this);
     }
 
     /** 开机自启的行程记录服务：授权后确保在后台运行（未开启自动记录时不动）。 */
