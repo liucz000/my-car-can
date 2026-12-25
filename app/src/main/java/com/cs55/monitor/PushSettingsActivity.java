@@ -8,6 +8,7 @@ import android.widget.EditText;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.cs55.monitor.push.LocationPushService;
 import com.cs55.monitor.push.PushConfig;
 import com.cs55.monitor.trip.TripConfig;
 import com.cs55.monitor.trip.TripService;
@@ -32,10 +33,12 @@ public final class PushSettingsActivity extends Activity {
         final EditText etWorkerUrl = findViewById(R.id.etTripWorkerUrl);
         final EditText etTripToken = findViewById(R.id.etTripToken);
         final CheckBox cbAutoRecord = findViewById(R.id.cbAutoRecord);
+        final CheckBox cbAutoPush = findViewById(R.id.cbAutoPush);
 
         etWorkerUrl.setText(tripCfg.getWorkerUrl());
         etTripToken.setText(tripCfg.getToken());
         cbAutoRecord.setChecked(tripCfg.isAutoRecord());
+        cbAutoPush.setChecked(cfg.isAutoPush());
 
         etAmap.setText(cfg.getAmapKey());
         etQweather.setText(cfg.getQweatherKey());
@@ -65,6 +68,13 @@ public final class PushSettingsActivity extends Activity {
                     TripService.start(PushSettingsActivity.this);
                 } else {
                     TripService.stop(PushSettingsActivity.this);
+                }
+                boolean autoPush = cbAutoPush.isChecked();
+                cfg.setAutoPush(autoPush);
+                if (autoPush) {
+                    LocationPushService.start(PushSettingsActivity.this);
+                } else {
+                    LocationPushService.stop(PushSettingsActivity.this);
                 }
                 Toast.makeText(PushSettingsActivity.this, "已保存", Toast.LENGTH_SHORT).show();
                 finish();

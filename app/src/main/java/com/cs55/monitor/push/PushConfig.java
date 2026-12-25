@@ -56,6 +56,15 @@ public final class PushConfig {
         sp.edit().putBoolean("use_news", v).apply();
     }
 
+    /** 开机 / 打开应用后自动启动定位推送服务；默认开启。 */
+    public boolean isAutoPush() {
+        return sp.getBoolean("auto_push", true);
+    }
+
+    public void setAutoPush(boolean v) {
+        sp.edit().putBoolean("auto_push", v).apply();
+    }
+
     /** true：按 GPS 速度自动判定出发/停车并推送行程卡片。 */
     public boolean isAutoTrip() {
         return sp.getBoolean("auto_trip", true);

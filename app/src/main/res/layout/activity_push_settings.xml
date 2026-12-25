@@ -97,6 +97,16 @@
                 android:text="开机后台自动记录行程（前台服务，通知栏常驻）"
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp" />
+
+            <CheckBox
+                android:id="@+id/cbAutoPush"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:buttonTint="@color/accent_cyan"
+                android:text="开机自动推送定位（云端为主，企业微信备用）"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
         </LinearLayout>
 
         <TextView
