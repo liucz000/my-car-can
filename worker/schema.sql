@@ -18,3 +18,17 @@ CREATE TABLE IF NOT EXISTS trips (
 
 CREATE INDEX IF NOT EXISTS idx_trips_start_ts ON trips(start_ts DESC);
 CREATE INDEX IF NOT EXISTS idx_trips_device_start ON trips(device_id, start_ts DESC);
+
+-- 实时位置（主推送通道）：每台设备只保留最近一个点
+CREATE TABLE IF NOT EXISTS live (
+  device_id TEXT PRIMARY KEY,
+  lat REAL NOT NULL,
+  lon REAL NOT NULL,
+  ts INTEGER NOT NULL,
+  acc REAL,
+  speed REAL,
+  addr TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL
+);
