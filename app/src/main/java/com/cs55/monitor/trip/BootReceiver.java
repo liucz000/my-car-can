@@ -5,9 +5,13 @@ import android.content.Context;
 import android.content.Intent;
 import android.util.Log;
 
+import com.cs55.monitor.push.LocationPushService;
+import com.cs55.monitor.push.PushConfig;
+
 /**
- * 开机自启：系统启动完成 / 应用更新后，在后台拉起行程记录前台服务（不弹界面）。
- * 是否启动受设置页「开机自动记录行程」开关控制（默认开）。
+ * 开机自启：系统启动完成 / 应用更新后，在后台同时拉起
+ * 行程记录服务（TripService）与定位推送服务（LocationPushService），不弹界面。
+ * 分别受设置页「开机自动记录行程」「开机自动推送定位」开关控制（均默认开）。
  */
 public final class BootReceiver extends BroadcastReceiver {
 
@@ -29,12 +33,18 @@ public final class BootReceiver extends BroadcastReceiver {
             return;
         }
         try {
-            if (!new TripConfig(context).isAutoRecord()) {
-                return;
+            if (new TripConfig(context).isAutoRecord()) {
+                TripService.start(context);
             }
-            TripService.start(context);
         } catch (Throwable t) {
-            Log.e(TAG, "boot auto-start failed", t);
+            Log.e(TAG, "boot trip start failed", t);
+        }
+        try {
+            if (new PushConfig(context).isAutoPush()) {
+                LocationPushService.start(context);
+            }
+        } catch (Throwable t) {
+            Log.e(TAG, "boot push start failed", t);
         }
     }
 }

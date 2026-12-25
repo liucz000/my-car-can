@@ -22,7 +22,7 @@ public final class HttpLite {
         }
     }
 
-    private static final String UA = "CS55Monitor/1.6";
+    private static final String UA = "CS55Monitor/1.9";
 
     private HttpLite() {
     }
@@ -47,15 +47,23 @@ public final class HttpLite {
     }
 
     public static Result postJson(String url, String body) throws IOException {
+        return postJson(url, body, null);
+    }
+
+    /** 带 Bearer Token 的 POST（云端 Worker 需要鉴权）。 */
+    public static Result postJson(String url, String body, String token) throws IOException {
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
         try {
             conn.setRequestMethod("POST");
             conn.setDoOutput(true);
             conn.setConnectTimeout(6000);
-            conn.setReadTimeout(6000);
+            conn.setReadTimeout(8000);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Accept", "application/json");
             conn.setRequestProperty("User-Agent", UA);
+            if (token != null && !token.isEmpty()) {
+                conn.setRequestProperty("Authorization", "Bearer " + token);
+            }
             OutputStream os = conn.getOutputStream();
             try {
                 os.write(body.getBytes("UTF-8"));
